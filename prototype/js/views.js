@@ -1,0 +1,388 @@
+import { loadItem, search, thumbUrl } from './archive.js';
+import { api } from './live.js';
+import { summaryView } from './summary.js';
+import { button, cover, el, icon, iconButton, openDialog, openMenu, summary, time, toast } from './dom.js';
+import { PROFILES } from './store.js';
+
+const link = (type, id) => `#/${type}/${encodeURIComponent(id)}`;
+const plain = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Cada artista lleva a su búsqueda: "Ana, Luis feat. Eva" son tres enlaces.
+export function artistLinks(artist) {
+  if (/^(varios artistas|various artists|artista desconocido)$/i.test(artist)) return [artist];
+  return artist.split(/\s*[,;](?!\s*the\b)\s*|\s+(?:feat|ft)\.?\s+/i).filter(Boolean).flatMap((name, i) => [
+    i > 0 && ', ',
+    el('a', { class: 'go', href: `#/explorar?q=${encodeURIComponent(name)}`, title: `Buscar ${name}` }, name),
+  ]);
+}
+const heading = (title, ...extra) => el('div', { class: 'heading' }, el('h1', { tabindex: -1 }, title), ...extra);
+const empty = (title, message, action) => el('div', { class: 'empty' }, el('h2', {}, title), el('p', {}, message), action);
+const skeleton = n => el('div', { class: 'grid', 'aria-hidden': 'true' }, Array.from({ length: n }, () => el('div', { class: 'card ghost' }, el('span', { class: 'cover' }), el('i'), el('i'))));
+
+export function createViews({ store, player, live, chooseProfile, refresh }) {
+  const play = (tracks, start, context) => { player.play(tracks, start); store.remember(context); };
+
+  function nameDialog(title, value, action) {
+    openDialog(title, close => el('form', {
+      onsubmit: event => {
+        event.preventDefault();
+        const name = new FormData(event.target).get('name').trim();
+        if (name) { close(); action(name); }
+      },
+    },
+    el('label', { for: 'name' }, 'Nombre'),
+    el('input', { id: 'name', name: 'name', value, maxlength: 80, required: true, autocomplete: 'off', autofocus: true }),
+    el('footer', {}, button('Cancelar', close), el('button', { class: 'btn primary' }, 'Guardar'))));
+  }
+
+  const newPlaylist = (tracks = []) => nameDialog('Nueva playlist', '', name => {
+    const playlist = store.createPlaylist(name, tracks);
+    if (tracks.length) toast(`Añadido a «${name}»`); else location.hash = link('playlist', playlist.id);
+  });
+
+  function addDialog(tracks) {
+    openDialog('Añadir a playlist', close => [
+      button('Nueva playlist', () => { close(); newPlaylist(tracks); }, { icon: 'plus', class: 'wide' }),
+      el('div', { class: 'choices' }, store.playlists.map(p => el('button', {
+        type: 'button',
+        onclick: () => {
+          close();
+          const added = store.addToPlaylist(p.id, tracks);
+          toast(added ? `Añadido a «${p.name}»` : `Ya estaba en «${p.name}»`);
+        },
+      }, mosaic(p.tracks, '', store.customCover(p.id)), el('span', {}, el('strong', {}, p.name), el('small', {}, summary(p.tracks)))))),
+    ]);
+  }
+
+  const otherProfile = () => Object.keys(PROFILES).find(key => key !== store.profile);
+
+  function sendDialog(track) {
+    const name = PROFILES[otherProfile()];
+    const error = el('p', { class: 'error', role: 'alert' });
+    openDialog(`Enviar a ${name}`, close => el('form', {
+      onsubmit: async event => {
+        event.preventDefault();
+        const submit = event.target.querySelector('.primary');
+        submit.disabled = true;
+        try {
+          await api('share', { profile: store.profile, track: { ...track, cover: store.coverOf(track) }, note: new FormData(event.target).get('note') });
+          close();
+          toast(`Enviada a ${name}`);
+        } catch { submit.disabled = false; error.textContent = 'No se pudo enviar. Inténtalo de nuevo.'; }
+      },
+    },
+    el('div', { class: 'preview-row' }, cover(store.coverOf(track), 'small'), el('div', { class: 'track-text' }, el('strong', {}, track.title), el('small', {}, track.artist))),
+    el('label', { for: 'note' }, 'Mensaje (opcional)'),
+    el('input', { id: 'note', name: 'note', maxlength: 140, autocomplete: 'off', autofocus: true }),
+    error,
+    el('footer', {}, button('Cancelar', close), el('button', { class: 'btn primary' }, 'Enviar'))));
+  }
+
+  // Portada personalizada: solo un enlace https a una imagen que cargue.
+  function coverDialog(id, title) {
+    openDialog('Cambiar portada', close => {
+      const message = el('p', { class: 'error', role: 'alert' });
+      const preview = el('div', { class: 'cover-preview' });
+      const input = el('input', { id: 'cover-url', type: 'url', value: store.customCover(id), maxlength: 2048, placeholder: 'https://…/portada.jpg', autocomplete: 'off', autofocus: true });
+      const submit = el('button', { class: 'btn primary', disabled: true }, 'Guardar');
+      let turn = 0;
+      const test = () => {
+        const url = input.value.trim(), now = ++turn;
+        submit.disabled = true;
+        message.textContent = '';
+        preview.replaceChildren();
+        if (!url) return;
+        if (!/^https:\/\//i.test(url) || !URL.canParse(url)) { message.textContent = 'El enlace debe empezar por https://'; return; }
+        const image = el('img', { alt: 'Vista previa de la portada', referrerpolicy: 'no-referrer' });
+        image.onload = () => { if (now === turn) { preview.replaceChildren(image); submit.disabled = false; } };
+        image.onerror = () => { if (now === turn) message.textContent = 'Ese enlace no abre una imagen. Copia la dirección de la imagen, no la de la página.'; };
+        image.src = url;
+      };
+      input.addEventListener('input', test);
+      test();
+      return el('form', { onsubmit: event => { event.preventDefault(); if (submit.disabled) return; store.setCover(id, input.value.trim()); close(); toast('Portada cambiada'); } },
+        el('label', { for: 'cover-url' }, `Enlace de la imagen para «${title}»`), input, message, preview,
+        el('footer', {}, store.customCover(id) && button('Usar la original', () => { store.setCover(id, ''); close(); toast('Portada original restaurada'); }),
+          button('Cancelar', close), submit));
+    });
+  }
+
+  function favoriteButton(track) {
+    const on = store.isFavorite(track.id);
+    return iconButton('heart', on ? 'Quitar de favoritas' : 'Añadir a favoritas', () => store.toggleFavorite(track),
+      { class: 'fav', 'aria-pressed': String(on), data: { fav: track.id } });
+  }
+
+  const trackMenu = (track, extra = []) => [
+    ['Reproducir a continuación', () => { player.enqueue([track], true); toast('Sonará a continuación'); }],
+    ['Añadir a la cola', () => { player.enqueue([track]); toast('Añadida a la cola'); }],
+    ['Añadir a playlist…', () => addDialog([track])],
+    store.profile && [`Enviar a ${PROFILES[otherProfile()]}…`, () => sendDialog(track)],
+    store.album(track.albumId) && ['Ir al álbum', () => { location.hash = link('album', track.albumId); }],
+    ...extra,
+  ];
+
+  // options: showCover, context, playlistId (permite reordenar y quitar)
+  function trackList(tracks, { showCover = false, context, playlistId } = {}) {
+    const list = el('ol', { class: `tracks${showCover ? ' with-cover' : ''}` });
+    const move = (from, to) => {
+      store.moveTrack(playlistId, from, to);
+      document.querySelectorAll('.tracks .more')[to]?.focus();
+    };
+    tracks.forEach((track, i) => {
+      const row = el('li', { class: 'track', data: { track: track.id } },
+        el('span', { class: 'position' }, el('span', {}, i + 1), icon('play'), el('i', { class: 'bars' }, el('b'), el('b'), el('b'))),
+        showCover && cover(store.coverOf(track), 'tiny'),
+        el('div', { class: 'track-text' },
+          el('button', {
+            type: 'button', class: 'track-play', 'aria-label': `Reproducir ${track.title}, de ${track.artist}`,
+            onclick: () => (player.current?.id === track.id ? player.toggle() : play(tracks, i, context)),
+          }, track.title),
+          el('small', {}, artistLinks(track.artist))),
+        favoriteButton(track),
+        el('span', { class: 'duration' }, track.duration ? time(track.duration) : '–'),
+        iconButton('more', `Más opciones para ${track.title}`, event => openMenu(event.currentTarget, trackMenu(track, playlistId ? [
+          i > 0 && ['Subir', () => move(i, i - 1)],
+          i < tracks.length - 1 && ['Bajar', () => move(i, i + 1)],
+          ['Quitar de la playlist', () => toast('Canción quitada', store.removeFromPlaylist(playlistId, i)), 'danger'],
+        ] : [])), { class: 'more' }));
+      if (playlistId) {
+        row.draggable = true;
+        row.addEventListener('dragstart', event => { event.dataTransfer.setData('text/x-position', i); event.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); });
+        row.addEventListener('dragend', () => row.classList.remove('dragging'));
+        row.addEventListener('dragover', event => { event.preventDefault(); row.classList.add('drop'); });
+        row.addEventListener('dragleave', () => row.classList.remove('drop'));
+        row.addEventListener('drop', event => {
+          event.preventDefault();
+          row.classList.remove('drop');
+          const from = event.dataTransfer.getData('text/x-position');
+          if (from !== '') store.moveTrack(playlistId, Number(from), i);
+        });
+      }
+      list.append(row);
+    });
+    return list;
+  }
+
+  function mosaic(tracks, cls = '', custom = '') {
+    if (custom) return cover(custom, cls);
+    const covers = [...new Set(tracks.map(t => store.coverOf(t)).filter(Boolean))].slice(0, 4);
+    if (covers.length < 4) return cover(covers[0], cls);
+    return el('span', { class: `cover mosaic ${cls}` }, covers.map(src => cover(src)));
+  }
+
+  function card({ href, art, title, subtitle, onplay }) {
+    return el('article', { class: 'card' }, art,
+      el('a', { href, class: 'card-title' }, title), el('small', {}, subtitle),
+      onplay && iconButton('play', `Reproducir ${title}`, onplay, { class: 'card-play' }));
+  }
+  const albumCard = album => card({
+    href: link('album', album.id), art: cover(store.coverOf(album)), title: album.title,
+    subtitle: [album.artist, album.year].filter(Boolean).join(' · '),
+    onplay: () => play(album.tracks, null, { type: 'album', id: album.id }),
+  });
+  const playlistCard = p => card({
+    href: link('playlist', p.id), art: mosaic(p.tracks, '', store.customCover(p.id)), title: p.name, subtitle: summary(p.tracks),
+    onplay: p.tracks.length ? () => play(p.tracks, null, { type: 'playlist', id: p.id }) : null,
+  });
+  const grid = (items, cls = '') => el('div', { class: `grid ${cls}` }, items);
+  const section = (title, href, content) => el('section', {},
+    el('div', { class: 'section-title' }, el('h2', {}, title), href && el('a', { href }, 'Ver todo')), content);
+
+  function hero({ kind, title, artist, meta, art, tint, tracks, context, actions }) {
+    return el('header', { class: 'hero' },
+      tint && el('div', { class: 'hero-tint', 'aria-hidden': 'true' }, cover(tint)),
+      art,
+      el('div', { class: 'hero-text' }, el('span', { class: 'kind' }, kind), el('h1', { tabindex: -1 }, title), el('p', {}, artist && artistLinks(artist), artist && meta && ' · ', meta),
+        el('div', { class: 'actions' },
+          button('Reproducir', () => play(tracks, null, context), { icon: 'play', class: 'primary', disabled: !tracks.length }),
+          ...actions)));
+  }
+
+  // El id de una canción es «publicación/archivo»: basta para hallar portada y audio.
+  const albumIdOf = trackId => trackId.split('/')[0];
+  const coverById = trackId => {
+    const track = store.track(trackId);
+    return track ? store.coverOf(track) : store.customCover(albumIdOf(trackId)) || thumbUrl(albumIdOf(trackId));
+  };
+  async function playById(trackId) {
+    const id = albumIdOf(trackId);
+    try {
+      const track = store.track(trackId) ?? (await loadItem(id)).tracks.find(t => t.id === trackId);
+      if (!track) throw Error();
+      play([track]);
+    } catch { toast('No se pudo abrir esa canción.'); }
+  }
+
+  function presenceCards() {
+    return Object.entries(PROFILES).map(([key, name]) => {
+      const mine = key === store.profile;
+      const now = live.of(key);
+      const active = now.status !== 'offline';
+      const state = now.following ? `escuchando ${now.following === store.profile ? 'contigo' : `con ${PROFILES[now.following]}`}`
+        : { playing: 'escuchando ahora', paused: 'en pausa', offline: live.online ? 'sin actividad' : 'sin conexión' }[now.status];
+      return el('article', { class: `person ${now.status}` },
+        cover(active ? now.track.cover || store.coverOf(now.track) : '', 'small'),
+        el('div', { class: 'track-text' },
+          el('small', {}, el('i', { class: 'dot' }), `${name}${mine ? ' (tú)' : ''} · ${state}`),
+          active ? el('strong', {}, now.track.title) : el('span', {}, 'Nada sonando'),
+          active && el('small', {}, now.track.artist)),
+        active && !mine && !now.following && (live.following === key
+          ? button('Salir', () => live.unfollow('Saliste de la sesión'), { data: { key: 'join' } })
+          : button('Escuchar juntos', () => live.join(key), { icon: 'together', class: 'primary', data: { key: 'join' } })));
+    });
+  }
+
+  function inboxSection() {
+    if (!live.inbox.length || live.inboxOf !== store.profile) return '';
+    const from = PROFILES[otherProfile()];
+    return el('section', {}, el('div', { class: 'section-title' }, el('h2', {}, `${from} te envió`)),
+      el('ul', { class: 'inbox' }, live.inbox.slice(0, 6).map(({ id, track, note, created_at: at }) => el('li', {},
+        cover(store.customCover(track.albumId) || track.cover, 'small'),
+        el('div', { class: 'track-text' }, el('strong', {}, track.title), el('small', {}, `${track.artist} · ${new Date(at).toLocaleDateString('es', { day: 'numeric', month: 'short' })}`), note && el('span', { class: 'note' }, `«${note}»`)),
+        iconButton('play', `Reproducir ${track.title}`, () => play([track])),
+        iconButton('more', `Más opciones para ${track.title}`, event => openMenu(event.currentTarget, trackMenu(track, [
+          ['Quitar de recibidas', () => api('share/remove', { profile: store.profile, id }).then(() => live.poll(), () => toast('No se pudo quitar. Inténtalo de nuevo.')), 'danger'],
+        ])))))));
+  }
+
+  const views = {
+    inicio() {
+      const recent = store.recent.map(({ type, id }) => {
+        const item = type === 'album' ? store.album(id) : store.playlist(id);
+        return item && (type === 'album' ? albumCard(item) : playlistCard(item));
+      }).filter(Boolean);
+      return [heading(store.profile ? `Hola, ${PROFILES[store.profile]}` : 'Hola', el('a', { class: 'btn', href: '#/resumen' }, 'Resumen del mes')),
+        el('div', { class: 'people', id: 'people' }, presenceCards()),
+        el('div', { id: 'inbox' }, inboxSection()),
+        recent.length > 0 && section('Seguir escuchando', null, grid(recent, 'preview')),
+        section('Añadidos recientes', '#/albumes', grid(store.albums.slice(0, 6).map(albumCard), 'preview')),
+        section('Playlists', '#/playlists', grid(store.playlists.slice(0, 6).map(playlistCard)))];
+    },
+
+    resumen: (_, params) => summaryView(params, { store, coverById, playById }),
+
+    albumes(_, params) {
+      const tab = params.get('ver') === 'canciones' ? 'canciones' : 'albumes';
+      const sort = params.get('orden') ?? 'recientes';
+      const tabs = el('nav', { class: 'tabs', 'aria-label': 'Biblioteca' },
+        el('a', { href: '#/albumes', 'aria-current': tab === 'albumes' ? 'page' : null }, 'Álbumes'),
+        el('a', { href: '#/albumes?ver=canciones', 'aria-current': tab === 'canciones' ? 'page' : null }, 'Canciones'));
+      const field = { titulo: 'title', artista: 'artist' }[sort];
+      const order = list => (field ? [...list].sort((a, b) => a[field].localeCompare(b[field], 'es', { numeric: true })) : list);
+      const select = el('select', {
+        'aria-label': 'Ordenar',
+        onchange: event => { location.hash = `#/albumes?ver=${tab}&orden=${event.target.value}`; },
+      }, [['recientes', 'Recientes'], ['titulo', 'Título'], ['artista', 'Artista']].map(([value, label]) => el('option', { value, selected: value === sort }, label)));
+      const songs = tab === 'canciones' ? order(store.albums.flatMap(a => a.tracks)) : null;
+      return [heading('Álbumes', select), tabs,
+        songs ? trackList(songs, { showCover: true })
+          : store.albums.length ? grid(order(store.albums).map(albumCard))
+            : empty('Todavía no hay álbumes', 'Busca uno en Archive.org y guárdalo aquí.', el('a', { class: 'btn primary', href: '#/explorar' }, 'Explorar'))];
+    },
+
+    album(id) {
+      const album = store.album(id);
+      if (!album) return [heading('Álbum no encontrado'), el('a', { class: 'btn', href: '#/albumes' }, 'Ver álbumes')];
+      return albumPage(album, true);
+    },
+
+    playlists: () => [heading('Playlists', button('Nueva', () => newPlaylist(), { icon: 'plus' })),
+      grid([card({ href: '#/favoritas', art: el('span', { class: 'cover favorites' }, icon('heart')), title: 'Favoritas', subtitle: summary(store.favorites), onplay: store.favorites.length ? () => play(store.favorites, null) : null }),
+        ...store.playlists.map(playlistCard)])],
+
+    favoritas: () => [
+      hero({ kind: `Favoritas de ${PROFILES[store.profile]}`, title: 'Favoritas', meta: summary(store.favorites), art: el('span', { class: 'cover favorites' }, icon('heart')), tracks: store.favorites, actions: [] }),
+      store.favorites.length ? trackList(store.favorites, { showCover: true }) : empty('Sin favoritas todavía', 'Toca el corazón de cualquier canción para guardarla aquí.')],
+
+    playlist(id) {
+      const playlist = store.playlist(id);
+      if (!playlist) return [heading('Playlist no encontrada'), el('a', { class: 'btn', href: '#/playlists' }, 'Ver playlists')];
+      const { tracks, name } = playlist;
+      return [hero({
+        kind: 'Playlist', title: name, meta: summary(tracks), art: mosaic(tracks, '', store.customCover(id)), tint: store.customCover(id) || (tracks[0] && store.coverOf(tracks[0])), tracks, context: { type: 'playlist', id },
+        actions: [iconButton('more', 'Más opciones de la playlist', event => openMenu(event.currentTarget, [
+          tracks.length && ['Añadir a la cola', () => { player.enqueue(tracks); toast('Playlist añadida a la cola'); }],
+          ['Cambiar portada…', () => coverDialog(id, name)],
+          ['Cambiar nombre', () => nameDialog('Cambiar nombre', name, value => store.renamePlaylist(id, value))],
+          ['Eliminar playlist', () => { const undo = store.removePlaylist(id); location.hash = '#/playlists'; toast(`«${name}» eliminada`, undo); }, 'danger'],
+        ]))],
+      }),
+      tracks.length ? trackList(tracks, { showCover: true, context: { type: 'playlist', id }, playlistId: id })
+        : empty('Esta playlist está vacía', 'Añade canciones desde el menú «⋯» de cualquier álbum.', el('a', { class: 'btn primary', href: '#/albumes' }, 'Ver álbumes'))];
+    },
+
+    explorar(_, params, signal) {
+      const term = params.get('q')?.trim() ?? '';
+      if (!term) {
+        return [heading('Explorar'), el('p', { class: 'lead' }, 'Busca un artista, un disco o un concierto en Archive.org, o pega su enlace en el buscador.'),
+          el('div', { class: 'chips' }, ['Jazz', 'Netlabel', 'Bossa nova', 'Ambient', 'Blues', 'Música clásica'].map(name => el('a', { href: `#/explorar?q=${encodeURIComponent(name)}` }, name)))];
+      }
+      const needle = plain(term);
+      const has = item => plain(`${item.title} ${item.artist}`).includes(needle);
+      const albums = store.albums.filter(has).slice(0, 6);
+      const songs = store.albums.flatMap(a => a.tracks).filter(has).slice(0, 5);
+      const results = el('div', { 'aria-live': 'polite' }, skeleton(6));
+      const items = grid([]);
+      const more = button('Ver más', () => fetchPage(), {});
+      let page = 0;
+      async function fetchPage() {
+        more.disabled = true;
+        try {
+          const found = await search(term, page + 1, signal);
+          page++;
+          items.append(...found.items.map(item => card({ href: link('archivo', item.id), art: cover(item.cover), title: item.title, subtitle: [item.artist, item.year].filter(Boolean).join(' · ') })));
+          if (page === 1) results.replaceChildren(...(found.items.length ? [items, more] : [empty('Sin resultados en Archive.org', 'Prueba con otro nombre o con menos palabras.')]));
+          more.hidden = page * 24 >= found.total;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (page) toast('No se pudieron cargar más resultados. Inténtalo de nuevo.');
+          else results.replaceChildren(empty('No se pudo buscar', 'Archive.org no respondió. Revisa tu conexión.', button('Reintentar', refresh, { class: 'primary' })));
+        }
+        more.disabled = false;
+      }
+      void fetchPage();
+      return [heading(`Resultados de «${term}»`),
+        (albums.length > 0 || songs.length > 0) && section('En tu música', null, el('div', {}, songs.length > 0 && trackList(songs, { showCover: true }), albums.length > 0 && grid(albums.map(albumCard)))),
+        section('En Archive.org', null, results)];
+    },
+
+    // Publicación de Archive.org aún sin guardar: se puede escuchar antes.
+    async archivo(id, _, signal) {
+      const album = store.album(id) ?? await loadItem(id, signal);
+      return albumPage(album, Boolean(store.album(id)));
+    },
+
+    ajustes: () => [heading('Ajustes'),
+      el('div', { class: 'settings' },
+        el('label', {}, el('span', {}, el('strong', {}, 'Perfil'), el('small', {}, 'Cada perfil tiene sus favoritas.')),
+          el('select', { onchange: event => chooseProfile(event.target.value) }, Object.entries(PROFILES).map(([value, label]) => el('option', { value, selected: value === store.profile }, label)))),
+        el('label', {}, el('span', {}, el('strong', {}, 'Tema'), el('small', {}, 'Oscuro o claro.')),
+          el('select', { onchange: event => store.set('theme', event.target.value) }, [['dark', 'Oscuro'], ['light', 'Claro']].map(([value, label]) => el('option', { value, selected: value === store.data.theme }, label)))),
+        el('div', {}, el('span', {}, el('strong', {}, 'Datos de ejemplo'), el('small', {}, 'Borra tus cambios en este prototipo y vuelve al inicio.')),
+          button('Restablecer', () => { const before = store.data; store.reset(); toast('Prototipo restablecido', () => { store.data = before; store.commit(); }); }))),
+      el('p', { class: 'lead' }, 'En la versión final aquí estarán las copias de seguridad, los MP3 locales, los duplicados, los enlaces rotos y la edición masiva.')],
+  };
+
+  function albumPage(album, saved) {
+    const { id, title, artist, year, tracks } = album;
+    const context = saved ? { type: 'album', id } : null;
+    return [hero({
+      kind: saved ? 'Álbum' : 'En Archive.org', title, artist, meta: [year, summary(tracks)].filter(Boolean).join(' · '),
+      art: cover(store.coverOf(album)), tint: store.coverOf(album), tracks, context,
+      actions: [
+        !saved && button('Guardar álbum', () => { store.saveAlbum(album); toast('Álbum guardado'); }, { icon: 'plus', disabled: !tracks.length }),
+        iconButton('more', 'Más opciones del álbum', event => openMenu(event.currentTarget, [
+          tracks.length && ['Añadir a la cola', () => { player.enqueue(tracks); toast('Álbum añadido a la cola'); }],
+          tracks.length && ['Añadir a playlist…', () => addDialog(tracks)],
+          saved && ['Cambiar portada…', () => coverDialog(id, title)],
+          ['Ver en Archive.org', () => window.open(`https://archive.org/details/${encodeURIComponent(id)}`, '_blank', 'noopener')],
+          saved && ['Quitar de la biblioteca', () => { const undo = store.removeAlbum(id); location.hash = '#/albumes'; toast(`«${title}» quitado`, undo); }, 'danger'],
+        ])),
+      ],
+    }),
+    tracks.length ? trackList(tracks, { context }) : empty('Sin audio reproducible', 'Esta publicación no tiene archivos que el navegador pueda reproducir.')];
+  }
+
+  return { views, presenceCards, inboxSection, newPlaylist, trackMenu, favoriteButton };
+}

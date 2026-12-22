@@ -1,0 +1,19 @@
+# ANTES DEL PRIMER DEPLOY: "name" y los datos de D1 deben coincidir con los que
+# ya existen en Cloudflare. Con otro nombre se crearía un Worker distinto.
+name = "space-jam" # REEMPLAZAR por el nombre real del Worker
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+# Conserva las variables definidas en el panel de Cloudflare.
+keep_vars = true
+
+[build]
+command = "node scripts/build.mjs"
+watch_dir = "src/client"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "space-jam" # REEMPLAZAR por el nombre real de la base
+database_id = "REEMPLAZAR-id-de-la-base"
+
+# APP_KEY es un secreto: nunca va aquí.
+# Local: .dev.vars. Producción: npx wrangler secret put APP_KEY

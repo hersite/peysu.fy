@@ -1,0 +1,8 @@
+node_modules/
+build/
+.data/
+.tmp/
+.wrangler/
+.dev.vars
+.env
+respaldo*.sql
