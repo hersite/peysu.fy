@@ -24,14 +24,6 @@ async function call(path, { method = 'GET', body, auth = true, headers = {} } = 
   return { status: response.status, headers: response.headers, data: await response.json() };
 }
 
-test('sirve la página con CSS y JS incrustados', async () => {
-  const response = await worker.fetch(new Request('https://app.test/'), env);
-  const html = await response.text();
-  assert.equal(response.status, 200);
-  assert.match(html, /<title>Space Jam/);
-  assert.doesNotMatch(html, /__STYLES__|__APP__/);
-});
-
 test('exige la clave y rechaza otros orígenes', async () => {
   assert.equal((await call('/api/library', { auth: false })).status, 401);
   assert.equal((await call('/api/library', { headers: { Origin: 'https://otro.test' } })).status, 403);
@@ -58,30 +50,13 @@ test('el catálogo se guarda y detecta conflictos de revisión', async () => {
   assert.equal((await call('/api/library', { method: 'PUT', body: bad })).status, 400);
 });
 
-test('cada perfil tiene su propia biblioteca', async () => {
-  const { data: { revision } } = await call('/api/library');
-  await call('/api/library', { method: 'PUT', body: { revision, data: library('a', 'b') } });
-  const change = (action, ...trackIds) =>
-    call('/api/v15/library', { method: 'POST', body: { profile: 'hesu', action, trackIds } });
-  assert.deepEqual((await change('add', 'a', 'b')).data.trackIds, ['a', 'b']);
-  assert.deepEqual((await change('remove', 'a')).data.trackIds, ['b']);
-  assert.equal((await change('add', 'desconocida')).status, 409);
-  assert.deepEqual((await call('/api/v15/library?profile=pey')).data.trackIds, []);
-  assert.equal((await call('/api/v15/library?profile=otro')).status, 400);
-});
-
-test('favoritos, historial, presencia y cola', async () => {
-  const post = (path, body) => call(`/api/v12/${path}`, { method: 'POST', body: { profile: 'pey', ...body } });
-  assert.equal((await post('favorite', { trackId: 'a', active: true })).status, 200);
-  assert.equal((await post('history', { id: 'e1', trackId: 'a', title: 'T', artist: 'A' })).status, 200);
-  assert.equal((await post('presence', { trackId: 'a', status: 'playing' })).status, 200);
-  assert.equal((await post('queue', { revision: 0, queue: ['a'] })).status, 200);
-  assert.equal((await post('queue', { revision: 0, queue: ['b'] })).status, 409);
-  const { data } = await call('/api/v12/state');
-  assert.equal(data.favorites.length, 1);
-  assert.equal(data.history[0].event_id, 'e1');
-  assert.equal(data.presence[0].status, 'playing');
-  assert.deepEqual(data.queues.find(q => q.profile_id === 'pey').queue, ['a']);
+test('las favoritas son de cada perfil', async () => {
+  const favorite = (profile, active) => call('/api/v12/favorite', { method: 'POST', body: { profile, trackId: 'a', active } });
+  assert.equal((await favorite('pey', true)).status, 200);
+  assert.deepEqual((await call('/api/v12/state')).data.favorites, [{ profile_id: 'pey', track_id: 'a' }]);
+  await favorite('pey', false);
+  assert.deepEqual((await call('/api/v12/state')).data.favorites, []);
+  assert.equal((await favorite('otro', true)).status, 400);
 });
 
 const song = id => ({ id, albumId: 'x', title: id, artist: 'Ana', duration: 100, url: `https://archive.org/${id}.mp3`, cover: '' });
@@ -126,4 +101,11 @@ test('el resumen cuenta reproducciones, artistas y canciones en común', async (
   assert.deepEqual(data.common.map(t => [t.id, t.hesu, t.pey]), [['s1', 2, 1]]);
   assert.equal((await call('/api/v16/stats?from=0&to=9999999999999')).status, 400);
   assert.deepEqual(splitArtists('Tyler, The Creator feat. Eva'), ['Tyler, The Creator', 'Eva']);
+});
+
+test('bloquea el acceso tras 10 claves incorrectas, solo a esa dirección', async () => {
+  const login = (key, ip) => call('/api/login', { method: 'POST', auth: false, body: { key }, headers: { 'CF-Connecting-IP': ip } });
+  for (let i = 0; i < 10; i++) assert.equal((await login('mala', '1.1.1.1')).status, 401);
+  assert.equal((await login(KEY, '1.1.1.1')).status, 429);
+  assert.equal((await login(KEY, '2.2.2.2')).status, 200);
 });

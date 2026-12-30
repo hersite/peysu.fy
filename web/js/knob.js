@@ -1,5 +1,5 @@
 // Perilla de volumen. Estas van hasta 11.
-const MAX = 11, SWEEP = 270, KEY = 'spacejam-prototipo-volumen';
+const MAX = 11, SWEEP = 270, KEY = 'peysufy-volumen';
 const point = (angle, radius) => {
   const rad = (angle - 90) * Math.PI / 180;
   return `${(32 + radius * Math.cos(rad)).toFixed(2)} ${(32 + radius * Math.sin(rad)).toFixed(2)}`;

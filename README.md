@@ -1,4 +1,4 @@
-# Space Jam
+# Peysu.fy
 
 Biblioteca musical privada para dos perfiles. Reproduce audio de Archive.org y
 otros enlaces, y sincroniza la colección. Funciona en Cloudflare Workers con D1.
@@ -7,17 +7,15 @@ otros enlaces, y sincroniza la colección. Funciona en Cloudflare Workers con D1
 
 | Ruta | Contenido |
 |---|---|
-| `src/worker.js` | API, sesión y entrega de la página |
+| `src/worker.js` | Sesión, biblioteca, favoritas e historial |
 | `src/social.js` | Actividad en vivo, escuchar juntos, envíos y resumen |
-| `src/client/` | HTML, CSS y JavaScript de la interfaz |
-| `scripts/build.mjs` | Incrusta CSS y JS en una sola página (`build/page.js`) |
+| `web/` | Interfaz; Cloudflare la sirve como archivos |
+| `web/js/library.js` | Formato de la biblioteca y operaciones sobre ella |
+| `web/js/store.js` | Carga, guardado y conflictos con el otro perfil |
 | `db/schema.sql` | Tabla del catálogo; las demás las crea el Worker |
-| `prototype/` | Nueva interfaz en prueba, con datos de ejemplo |
-| `prototype/js/mascot-avatar.js` | Dibujos de las mascotas y cuál usa cada perfil |
-| `prototype/js/mascot-companion.js` | Comportamiento según volumen, avance y reproducción |
-| `test/` | Pruebas de la API y del reproductor |
-
-`build/` se genera: no se edita ni se sube al repositorio.
+| `web/js/mascot-avatar.js` | Dibujos de las mascotas y cuál usa cada perfil |
+| `web/js/mascot-companion.js` | Comportamiento según volumen, avance y reproducción |
+| `test/` | Pruebas de la API, la biblioteca y el reproductor |
 
 ## Desarrollo local
 
@@ -25,22 +23,13 @@ Requiere Node 22.13 o posterior.
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars   # y escribe una clave propia
-npm run db:local
-npm run dev
+npm run dev   # http://localhost:4173
 ```
 
-La base local es independiente de la de producción.
+Usa el Worker real con una base local en `.data/`, independiente de la de
+producción, y entra sin pedir la clave.
 
-## Prototipo de la nueva interfaz
-
-```sh
-npm run prototype   # http://localhost:4173
-```
-
-La biblioteca se guarda en el navegador. La actividad en vivo, los envíos y el
-resumen mensual usan el Worker real con una base local en `.data/`.
-`node scripts/sample-data.mjs` regenera los álbumes de ejemplo.
+Cada canción guardada es de los dos perfiles o, si tiene `owner`, solo de uno.
 
 ## Pruebas
 
@@ -50,20 +39,13 @@ npm test
 
 ## Publicar
 
-La primera vez, completa en `wrangler.toml` el nombre del Worker y los datos de
-la base D1 **que ya existen** en Cloudflare, y haz una copia de la base:
+Cloudflare publica cada cambio que llega a `main`. A mano: `npm run deploy`.
+
+Copia de la base (contiene datos privados, guárdala fuera del repositorio):
 
 ```sh
 npm run wrangler -- login
-npm run wrangler -- d1 export NOMBRE_DE_LA_BASE --remote --output=respaldo.sql
-```
-
-El respaldo contiene datos privados: guárdalo fuera del repositorio.
-
-Después:
-
-```sh
-npm run deploy
+npm run wrangler -- d1 export space-jam-db --remote --output=respaldo.sql
 ```
 
 En una instalación nueva, además:

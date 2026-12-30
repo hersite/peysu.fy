@@ -1,11 +1,11 @@
-import { parseIdentifier } from './archive.js';
+import { identifierOf, parseIdentifier } from './archive.js';
 import { cover, el, icon, iconButton, openMenu, time, toast } from './dom.js';
 import { Knob } from './knob.js';
 import { AVATARS, MASCOT_OF } from './mascot-avatar.js';
 import { MascotCompanion } from './mascot-companion.js';
 import { Player } from './player.js';
 import { api, Live } from './live.js';
-import { PROFILES, Store } from './store.js';
+import { PROFILES, request as call, Store } from './store.js';
 import { artistLinks, createViews } from './views.js';
 
 const $ = id => document.getElementById(id);
@@ -14,7 +14,6 @@ const player = new Player($('audio'));
 const main = $('main');
 const mascot = new MascotCompanion($('buddy'));
 mascot.setAvatar('wafle');
-await store.load();
 const coverOf = track => store.coverOf(track);
 player.coverOf = coverOf;
 const live = new Live(player, () => store.profile, coverOf);
@@ -36,6 +35,7 @@ function route() {
 }
 
 async function render() {
+  if (!store.loaded) return;
   const { name, id, params } = route();
   const navigated = shown !== location.hash;
   shown = location.hash;
@@ -59,7 +59,7 @@ async function render() {
   main.scrollTop = scroll;
   const title = main.querySelector('h1')?.textContent;
   if (name === 'inicio') markSeen();
-  document.title = title ? `${title} · Space Jam` : 'Space Jam';
+  document.title = title ? `${title} · Peysu.fy` : 'Peysu.fy';
   if (navigated && document.activeElement !== $('search')) main.querySelector('h1')?.focus({ preventScroll: true });
   markCurrent();
 }
@@ -160,9 +160,19 @@ function turntable(src) {
 
 main.addEventListener('scroll', () => scrolls.set(shown, main.scrollTop), { passive: true });
 addEventListener('hashchange', render);
-store.addEventListener('unsaved', () => toast('El navegador no pudo guardar los cambios.'));
+store.addEventListener('unsaved', () => toast('Sin conexión: tus cambios se guardarán al recuperarla. No cierres la página.'));
+store.addEventListener('saved', () => toast('Cambios guardados'));
+store.addEventListener('rejected', event => toast(event.detail || 'No se pudo guardar.'));
+store.addEventListener('auth', () => askKey());
+store.addEventListener('durations', () => {
+  for (const row of main.querySelectorAll('.track')) {
+    const { duration } = store.track(row.dataset.track) ?? {};
+    if (duration) row.querySelector('.duration').textContent = time(duration);
+  }
+});
+live.addEventListener('library', event => void store.sync(event.detail));
 store.addEventListener('change', event => {
-  document.documentElement.dataset.theme = store.data.theme;
+  document.documentElement.dataset.theme = store.prefs.theme;
   if (event.detail.structural || route().name === 'favoritas') void render();
   if (event.detail.structural) renderPlayer();
   for (const node of document.querySelectorAll('[data-fav]')) {
@@ -206,7 +216,7 @@ function replaceKeepingFocus(box, ...nodes) {
   if (key) box.querySelector(`[data-key="${key}"]`)?.focus();
 }
 
-const albumLink = track => el('a', { class: 'go', href: `#/${store.album(track.albumId) ? 'album' : 'archivo'}/${encodeURIComponent(track.albumId)}`, title: 'Ir al álbum' }, track.title);
+const albumLink = track => el('a', { class: 'go', href: `#/${store.album(track.albumId) ? 'album' : 'archivo'}/${encodeURIComponent(store.album(track.albumId) ? track.albumId : identifierOf(track.url) || track.albumId)}`, title: 'Ir al álbum' }, track.title);
 
 let shownTrack = '';
 function renderPlayer() {
@@ -295,12 +305,53 @@ addEventListener('keydown', event => {
   if (event.key === ' ' && event.target.closest('button, a')) return;
   const action = {
     ' ': () => player.toggle(), n: () => player.next(), b: () => player.previous(),
-    f: () => player.current && store.toggleFavorite(player.current),
+    f: () => player.current && void store.toggleFavorite(player.current),
     q: () => ($('now').open ? $('now').close() : openNow()), '/': () => $('search').focus(),
   }[event.key.toLowerCase()];
   if (action) { event.preventDefault(); action(); }
 });
 
-document.documentElement.dataset.theme = store.data.theme;
-await render();
-if (!store.profile) askProfile();
+document.documentElement.dataset.theme = store.prefs.theme;
+
+// La clave privada abre la sesión de este equipo durante 7 días.
+function askKey() {
+  if (document.querySelector('.login')) return;
+  const error = el('p', { class: 'error', role: 'alert' });
+  const dialog = el('dialog', { class: 'dialog login', 'aria-labelledby': 'login-title', oncancel: event => event.preventDefault() },
+    el('h2', { id: 'login-title' }, 'Entrar en Peysu.fy'),
+    el('form', {
+      onsubmit: async event => {
+        event.preventDefault();
+        const submit = event.target.querySelector('.primary');
+        submit.disabled = true;
+        error.textContent = '';
+        try {
+          await call('/api/login', { method: 'POST', body: { key: new FormData(event.target).get('key').trim() } });
+          dialog.close();
+          dialog.remove();
+          void start();
+        } catch (problem) { error.textContent = problem.status ? problem.message : 'Sin conexión. Inténtalo de nuevo.'; }
+        submit.disabled = false;
+      },
+    },
+    el('label', { for: 'key' }, 'Clave privada'),
+    el('input', { id: 'key', name: 'key', type: 'password', required: true, autocomplete: 'current-password', autofocus: true }), error,
+    el('footer', {}, el('button', { class: 'btn primary' }, 'Entrar'))));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function start() {
+  try { await store.load(); } catch (error) {
+    if (error.status === 401) { main.replaceChildren(); return askKey(); }
+    main.replaceChildren(el('div', { class: 'empty' }, el('h1', { tabindex: -1 }, 'No se pudo abrir tu biblioteca'), el('p', {}, error.status ? error.message : 'Revisa tu conexión.'),
+      el('button', { type: 'button', class: 'btn primary', onclick: start }, 'Reintentar')));
+    return;
+  }
+  void store.flush();
+  void live.poll();
+  if (!store.profile) askProfile();
+  void store.fillDurations();
+}
+main.replaceChildren(el('p', { class: 'loading', role: 'status' }, 'Abriendo tu biblioteca…'));
+await start();

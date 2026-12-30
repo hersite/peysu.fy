@@ -63,7 +63,7 @@ export const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 export function summary(tracks) {
   const minutes = Math.round(tracks.reduce((sum, t) => sum + t.duration, 0) / 60);
   const length = minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
-  return `${count(tracks.length, 'canción', 'canciones')}${minutes ? ` · ${length}` : ''}`;
+  return `${count(tracks.length, 'canción', 'canciones')}${minutes && tracks.every(t => t.duration) ? ` · ${length}` : ''}`;
 }
 
 let toastTimer;

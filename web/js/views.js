@@ -1,8 +1,8 @@
-import { loadItem, search, thumbUrl } from './archive.js';
+import { identifierOf, loadItem, search, thumbUrl } from './archive.js';
 import { api } from './live.js';
 import { summaryView } from './summary.js';
 import { button, cover, el, icon, iconButton, openDialog, openMenu, summary, time, toast } from './dom.js';
-import { PROFILES } from './store.js';
+import { PROFILES, request } from './store.js';
 
 const link = (type, id) => `#/${type}/${encodeURIComponent(id)}`;
 const plain = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -35,24 +35,40 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
     el('footer', {}, button('Cancelar', close), el('button', { class: 'btn primary' }, 'Guardar'))));
   }
 
-  const newPlaylist = (tracks = []) => nameDialog('Nueva playlist', '', name => {
-    const playlist = store.createPlaylist(name, tracks);
+  const ownerLabel = owner => (!owner ? 'Para los dos' : owner === store.profile ? `Solo para mí (${PROFILES[owner]})` : `Solo para ${PROFILES[owner]}`);
+  const scope = owner => (owner ? `solo para ${PROFILES[owner]}` : 'para los dos');
+
+  function ownerDialog(title, owners, action, current) {
+    openDialog(title, close => el('div', { class: 'choices' }, owners.map(owner => el('button', {
+      type: 'button', 'aria-pressed': current === undefined ? null : String(owner === current), onclick: () => { close(); action(owner); },
+    }, icon(owner ? 'heart' : 'together'), el('span', {}, el('strong', {}, ownerLabel(owner)), owner === current && el('small', {}, 'Ahora está así'))))));
+  }
+  // Al añadir algo nuevo se elige para quién; lo ya guardado no pregunta.
+  const chooseOwner = (tracks, action) => (tracks.every(t => store.isSaved(t)) ? action('')
+    : ownerDialog('¿Para quién la guardas?', ['', store.profile], action));
+  const changeOwner = (tracks, name) => ownerDialog(`¿Quién tiene «${name}»?`, ['', ...Object.keys(PROFILES)], owner => {
+    store.setOwner(tracks.map(t => t.id), owner);
+    toast(`«${name}» ahora está ${scope(owner)}`);
+  }, tracks.every(t => t.owner === tracks[0].owner) ? tracks[0].owner : null);
+
+  const newPlaylist = (tracks = [], owner = '') => nameDialog('Nueva playlist', '', name => {
+    const playlist = store.createPlaylist(name, tracks, owner);
     if (tracks.length) toast(`Añadido a «${name}»`); else location.hash = link('playlist', playlist.id);
   });
 
-  function addDialog(tracks) {
+  const addDialog = tracks => chooseOwner(tracks, owner => {
     openDialog('Añadir a playlist', close => [
-      button('Nueva playlist', () => { close(); newPlaylist(tracks); }, { icon: 'plus', class: 'wide' }),
+      button('Nueva playlist', () => { close(); newPlaylist(tracks, owner); }, { icon: 'plus', class: 'wide' }),
       el('div', { class: 'choices' }, store.playlists.map(p => el('button', {
         type: 'button',
         onclick: () => {
           close();
-          const added = store.addToPlaylist(p.id, tracks);
+          const added = store.addToPlaylist(p.id, tracks, owner);
           toast(added ? `Añadido a «${p.name}»` : `Ya estaba en «${p.name}»`);
         },
       }, mosaic(p.tracks, '', store.customCover(p.id)), el('span', {}, el('strong', {}, p.name), el('small', {}, summary(p.tracks)))))),
     ]);
-  }
+  });
 
   const otherProfile = () => Object.keys(PROFILES).find(key => key !== store.profile);
 
@@ -109,7 +125,7 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
 
   function favoriteButton(track) {
     const on = store.isFavorite(track.id);
-    return iconButton('heart', on ? 'Quitar de favoritas' : 'Añadir a favoritas', () => store.toggleFavorite(track),
+    return iconButton('heart', on ? 'Quitar de favoritas' : 'Añadir a favoritas', () => void store.toggleFavorite(track),
       { class: 'fav', 'aria-pressed': String(on), data: { fav: track.id } });
   }
 
@@ -120,7 +136,22 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
     store.profile && [`Enviar a ${PROFILES[otherProfile()]}…`, () => sendDialog(track)],
     store.album(track.albumId) && ['Ir al álbum', () => { location.hash = link('album', track.albumId); }],
     ...extra,
+    !store.isSaved(track) && ['Guardar canción…', () => chooseOwner([track], owner => { store.saveTracks([track], owner); toast(`Guardada ${scope(owner)}`); })],
+    store.track(track.id) && ['Quién la tiene…', () => changeOwner([store.track(track.id)], track.title)],
+    store.track(track.id) && [track.loose ? 'Pasar a un álbum…' : 'Cambiar de álbum…', () => assignDialog(store.track(track.id))],
+    store.track(track.id) && ['Quitar de la biblioteca', () => toast(`«${track.title}» quitada`, store.removeTrack(track.id)), 'danger'],
   ];
+
+  function assignDialog(track) {
+    openDialog('Elegir álbum', close => {
+      const choose = album => { close(); store.assign([track.id], album); toast(`Ahora está en «${album.name ?? album.title}»`); };
+      return [
+        button('Nuevo álbum', () => { close(); nameDialog('Nuevo álbum', '', name => choose({ id: crypto.randomUUID(), name, artist: track.artist, year: '', cover: track.cover })); }, { icon: 'plus', class: 'wide' }),
+        el('div', { class: 'choices' }, store.albums.filter(a => a.id !== track.albumId).map(a => el('button', { type: 'button', onclick: () => choose(a) },
+          cover(a.cover), el('span', {}, el('strong', {}, a.title), el('small', {}, a.artist))))),
+      ];
+    });
+  }
 
   // options: showCover, context, playlistId (permite reordenar y quitar)
   function trackList(tracks, { showCover = false, context, playlistId } = {}) {
@@ -199,16 +230,16 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
           ...actions)));
   }
 
-  // El id de una canción es «publicación/archivo»: basta para hallar portada y audio.
+  // Fuera de la biblioteca, el id «publicación/archivo» basta para hallar portada y audio.
   const albumIdOf = trackId => trackId.split('/')[0];
   const coverById = trackId => {
-    const track = store.track(trackId);
-    return track ? store.coverOf(track) : store.customCover(albumIdOf(trackId)) || thumbUrl(albumIdOf(trackId));
+    const track = store.known(trackId);
+    return track ? track.cover : trackId.includes('/') ? thumbUrl(albumIdOf(trackId)) : '';
   };
   async function playById(trackId) {
     const id = albumIdOf(trackId);
     try {
-      const track = store.track(trackId) ?? (await loadItem(id)).tracks.find(t => t.id === trackId);
+      const track = store.known(trackId) ?? (await loadItem(id)).tracks.find(t => t.id === trackId);
       if (!track) throw Error();
       play([track]);
     } catch { toast('No se pudo abrir esa canción.'); }
@@ -257,24 +288,25 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
         el('div', { id: 'inbox' }, inboxSection()),
         recent.length > 0 && section('Seguir escuchando', null, grid(recent, 'preview')),
         section('Añadidos recientes', '#/albumes', grid(store.albums.slice(0, 6).map(albumCard), 'preview')),
-        section('Playlists', '#/playlists', grid(store.playlists.slice(0, 6).map(playlistCard)))];
+        store.playlists.length > 0 && section('Playlists', '#/playlists', grid(store.playlists.slice(0, 6).map(playlistCard)))];
     },
 
     resumen: (_, params) => summaryView(params, { store, coverById, playById }),
 
     albumes(_, params) {
-      const tab = params.get('ver') === 'canciones' ? 'canciones' : 'albumes';
+      const tab = ['canciones', 'sueltas'].includes(params.get('ver')) ? params.get('ver') : 'albumes';
       const sort = params.get('orden') ?? 'recientes';
       const tabs = el('nav', { class: 'tabs', 'aria-label': 'Biblioteca' },
         el('a', { href: '#/albumes', 'aria-current': tab === 'albumes' ? 'page' : null }, 'Álbumes'),
-        el('a', { href: '#/albumes?ver=canciones', 'aria-current': tab === 'canciones' ? 'page' : null }, 'Canciones'));
+        el('a', { href: '#/albumes?ver=canciones', 'aria-current': tab === 'canciones' ? 'page' : null }, 'Canciones'),
+        el('a', { href: '#/albumes?ver=sueltas', 'aria-current': tab === 'sueltas' ? 'page' : null }, `Sin álbum (${store.loose.length})`));
       const field = { titulo: 'title', artista: 'artist' }[sort];
       const order = list => (field ? [...list].sort((a, b) => a[field].localeCompare(b[field], 'es', { numeric: true })) : list);
       const select = el('select', {
         'aria-label': 'Ordenar',
         onchange: event => { location.hash = `#/albumes?ver=${tab}&orden=${event.target.value}`; },
       }, [['recientes', 'Recientes'], ['titulo', 'Título'], ['artista', 'Artista']].map(([value, label]) => el('option', { value, selected: value === sort }, label)));
-      const songs = tab === 'canciones' ? order(store.albums.flatMap(a => a.tracks)) : null;
+      const songs = tab === 'albumes' ? null : order(tab === 'canciones' ? store.tracks : store.loose);
       return [heading('Álbumes', select), tabs,
         songs ? trackList(songs, { showCover: true })
           : store.albums.length ? grid(order(store.albums).map(albumCard))
@@ -321,7 +353,7 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
       const needle = plain(term);
       const has = item => plain(`${item.title} ${item.artist}`).includes(needle);
       const albums = store.albums.filter(has).slice(0, 6);
-      const songs = store.albums.flatMap(a => a.tracks).filter(has).slice(0, 5);
+      const songs = store.tracks.filter(has).slice(0, 5);
       const results = el('div', { 'aria-live': 'polite' }, skeleton(6));
       const items = grid([]);
       const more = button('Ver más', () => fetchPage(), {});
@@ -349,8 +381,9 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
 
     // Publicación de Archive.org aún sin guardar: se puede escuchar antes.
     async archivo(id, _, signal) {
-      const album = store.album(id) ?? await loadItem(id, signal);
-      return albumPage(album, Boolean(store.album(id)));
+      const item = store.album(id) ?? await loadItem(id, signal);
+      const saved = store.savedAs(item);
+      return albumPage(saved ?? { ...item, tracks: item.tracks.map(t => store.resolve(t)) }, Boolean(saved), item);
     },
 
     ajustes: () => [heading('Ajustes'),
@@ -358,25 +391,32 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
         el('label', {}, el('span', {}, el('strong', {}, 'Perfil'), el('small', {}, 'Cada perfil tiene sus favoritas.')),
           el('select', { onchange: event => chooseProfile(event.target.value) }, Object.entries(PROFILES).map(([value, label]) => el('option', { value, selected: value === store.profile }, label)))),
         el('label', {}, el('span', {}, el('strong', {}, 'Tema'), el('small', {}, 'Oscuro o claro.')),
-          el('select', { onchange: event => store.set('theme', event.target.value) }, [['dark', 'Oscuro'], ['light', 'Claro']].map(([value, label]) => el('option', { value, selected: value === store.data.theme }, label)))),
-        el('div', {}, el('span', {}, el('strong', {}, 'Datos de ejemplo'), el('small', {}, 'Borra tus cambios en este prototipo y vuelve al inicio.')),
-          button('Restablecer', () => { const before = store.data; store.reset(); toast('Prototipo restablecido', () => { store.data = before; store.commit(); }); }))),
-      el('p', { class: 'lead' }, 'En la versión final aquí estarán las copias de seguridad, los MP3 locales, los duplicados, los enlaces rotos y la edición masiva.')],
+          el('select', { onchange: event => store.set('theme', event.target.value) }, [['dark', 'Oscuro'], ['light', 'Claro']].map(([value, label]) => el('option', { value, selected: value === store.prefs.theme }, label)))),
+        el('div', {}, el('span', {}, el('strong', {}, 'Copia de seguridad'), el('small', {}, `${store.tracks.length} canciones, ${store.albums.length} álbumes y ${store.playlists.length} playlists.`)),
+          button('Descargar', () => {
+            const favorites = store.favoriteIds, blob = new Blob([JSON.stringify({ ...store.data, format: 'mi-espacio-v11', createdAt: new Date().toISOString(), v12: { favorites } }, null, 2)], { type: 'application/json' });
+            const href = URL.createObjectURL(blob);
+            el('a', { href, download: `peysufy_${new Date().toISOString().slice(0, 10)}.json` }).click();
+            setTimeout(() => URL.revokeObjectURL(href), 10000);
+          })),
+        el('div', {}, el('span', {}, el('strong', {}, 'Sesión'), el('small', {}, 'Este equipo volverá a pedir la clave.')),
+          button('Cerrar sesión', () => request('/api/logout', { method: 'POST' }).then(() => location.reload(), () => toast('No se pudo cerrar la sesión.')))))],
   };
 
-  function albumPage(album, saved) {
+  function albumPage(album, saved, item = album) {
     const { id, title, artist, year, tracks } = album;
     const context = saved ? { type: 'album', id } : null;
     return [hero({
-      kind: saved ? 'Álbum' : 'En Archive.org', title, artist, meta: [year, summary(tracks)].filter(Boolean).join(' · '),
+      kind: saved ? 'Álbum' : 'En Archive.org', title, artist, meta: [year, summary(tracks), saved && tracks.length && tracks.every(t => t.owner) && `solo para ${PROFILES[store.profile]}`].filter(Boolean).join(' · '),
       art: cover(store.coverOf(album)), tint: store.coverOf(album), tracks, context,
       actions: [
-        !saved && button('Guardar álbum', () => { store.saveAlbum(album); toast('Álbum guardado'); }, { icon: 'plus', disabled: !tracks.length }),
+        !saved && button('Guardar álbum', () => ownerDialog('¿Para quién guardas el álbum?', ['', store.profile], owner => { store.saveAlbum(item, owner); toast(`Álbum guardado ${scope(owner)}`); }), { icon: 'plus', disabled: !tracks.length }),
         iconButton('more', 'Más opciones del álbum', event => openMenu(event.currentTarget, [
           tracks.length && ['Añadir a la cola', () => { player.enqueue(tracks); toast('Álbum añadido a la cola'); }],
           tracks.length && ['Añadir a playlist…', () => addDialog(tracks)],
           saved && ['Cambiar portada…', () => coverDialog(id, title)],
-          ['Ver en Archive.org', () => window.open(`https://archive.org/details/${encodeURIComponent(id)}`, '_blank', 'noopener')],
+          saved && tracks.length && ['Quién lo tiene…', () => changeOwner(tracks, title)],
+          ['Ver en Archive.org', () => window.open(`https://archive.org/details/${encodeURIComponent(identifierOf(tracks[0]?.url) || id)}`, '_blank', 'noopener')],
           saved && ['Quitar de la biblioteca', () => { const undo = store.removeAlbum(id); location.hash = '#/albumes'; toast(`«${title}» quitado`, undo); }, 'danger'],
         ])),
       ],

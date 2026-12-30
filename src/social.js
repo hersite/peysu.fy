@@ -19,6 +19,22 @@ function ensure(db) {
   return ready.get(db);
 }
 
+// Fallos de acceso por dirección: 10 cada 15 minutos.
+const WINDOW = 15 * 60000, MAX_FAILURES = 10;
+export async function loginLimiter(req, env) {
+  const db = env.DB, address = req.headers.get('CF-Connecting-IP') ?? 'local', now = Date.now();
+  await db.prepare('CREATE TABLE IF NOT EXISTS sj16_logins (address TEXT PRIMARY KEY, failures INTEGER NOT NULL, since INTEGER NOT NULL)').run();
+  const row = await db.prepare('SELECT failures FROM sj16_logins WHERE address = ? AND since > ?').bind(address, now - WINDOW).first();
+  return {
+    blocked: (row?.failures ?? 0) >= MAX_FAILURES,
+    fail: async () => {
+      await db.prepare('DELETE FROM sj16_logins WHERE since <= ?').bind(now - WINDOW).run();
+      await db.prepare('INSERT INTO sj16_logins (address, failures, since) VALUES (?, 1, ?) ON CONFLICT(address) DO UPDATE SET failures = failures + 1').bind(address, now).run();
+    },
+    clear: () => db.prepare('DELETE FROM sj16_logins WHERE address = ?').bind(address).run(),
+  };
+}
+
 class Invalid extends Error {}
 const check = (ok, message) => { if (!ok) throw new Invalid(message); };
 const https = value => typeof value === 'string' && value.length <= 2048 && /^https:\/\//i.test(value);
@@ -76,14 +92,16 @@ export function summarize(rows, limit = 5) {
 const routes = {
   async 'GET /live'({ db, url }) {
     const profile = url.searchParams.get('profile');
-    const [live, inbox] = await Promise.all([
+    const [live, library, inbox] = await Promise.all([
       db.prepare('SELECT * FROM sj16_live').all(),
+      db.prepare("SELECT revision FROM libraries WHERE id = 'main'").first(),
       PROFILES.includes(profile)
         ? db.prepare('SELECT id, track_json, note, created_at, seen FROM sj16_shares WHERE to_profile = ? ORDER BY created_at DESC LIMIT 20').bind(profile).all()
         : { results: [] },
     ]);
     return {
       serverTime: Date.now(),
+      revision: library?.revision ?? 0,
       live: live.results.map(({ track_json, moving, ...row }) => ({ ...row, moving: Boolean(moving), track: JSON.parse(track_json ?? 'null') })),
       inbox: inbox.results.map(({ track_json, seen, ...row }) => ({ ...row, seen: Boolean(seen), track: JSON.parse(track_json) })),
     };

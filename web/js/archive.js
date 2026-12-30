@@ -22,6 +22,10 @@ export function parseIdentifier(input) {
 
 const fileUrl = (id, name) =>
   `${BASE}/download/${encodeURIComponent(id)}/${name.split('/').map(encodeURIComponent).join('/')}`;
+export const identifierOf = url => {
+  const match = /^https?:\/\/(?:www\.)?archive\.org\/download\/([^/]+)\//.exec(url ?? '');
+  try { return match ? decodeURIComponent(match[1]) : ''; } catch { return ''; }
+};
 export const thumbUrl = id => `${BASE}/services/img/${encodeURIComponent(id)}`;
 
 // De cada canción suele haber varias versiones: se queda la mejor reproducible.

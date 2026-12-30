@@ -87,6 +87,7 @@ export class Live extends EventTarget {
     if (data) {
       this.clock = data.serverTime - (sent + Date.now()) / 2;
       for (const row of data.live) this.people[row.profile_id] = describe(row, data.serverTime);
+      this.emit('library', data.revision);
       this.receive(data.inbox, profile);
       if (this.following) this.follow();
     }

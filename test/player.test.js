@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Queue } from '../prototype/js/queue.js';
-import { moodFor } from '../prototype/js/mascot-companion.js';
-import { describe, positionAt } from '../prototype/js/live.js';
-import { parseIdentifier, parseItem, parseLength } from '../prototype/js/archive.js';
+import { Queue } from '../web/js/queue.js';
+import { moodFor } from '../web/js/mascot-companion.js';
+import { describe, positionAt } from '../web/js/live.js';
+import { parseIdentifier, parseItem, parseLength } from '../web/js/archive.js';
 
 const ids = queue => queue.items.map(item => item.track).join('');
 

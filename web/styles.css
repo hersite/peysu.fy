@@ -201,7 +201,7 @@ main { isolation: isolate; } .hero-tint .cover { width: 100%; height: 100%; aspe
 .month { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 32px 48px; } .month-person h3 { margin: 22px 0 6px; font-size: 16px; } .month-person em { margin-left: 8px; font: 600 14px/1 Instrument, sans-serif; color: var(--accent-text); } .month-nav { display: flex; }
 .ranking { counter-reset: rank; } .ranking li { min-height: 44px; } .ranking.songs li { min-height: 58px; } .ranking li::before { counter-increment: rank; content: counter(rank); width: 20px; color: var(--muted); font-size: 14px; } .plays { margin-left: auto; white-space: nowrap; } .lead.note { margin: 32px 0 16px; color: var(--muted); font-size: 14px; }
 .error { color: var(--danger); font-size: 14px; margin-top: 8px; } .error:empty { display: none; } .preview-row { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; } .cover-preview img { display: block; width: 180px; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius); margin: 16px auto 0; } .dialog footer { flex-wrap: wrap; }
-@media (max-width: 760px) { .person { flex-wrap: wrap; } .heading { flex-wrap: wrap; } #deck { display: none !important; } #session { margin-bottom: 2px; } }
+@media (max-width: 760px) { .person { flex-wrap: wrap; } .person .btn { flex-basis: 100%; } .heading { flex-wrap: wrap; } #deck { display: none !important; } #session { margin-bottom: 2px; } }
 /* Enlaces a álbum y artista */
 .go { position: relative; z-index: 1; } .go:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 /* Perilla de volumen */

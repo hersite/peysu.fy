@@ -1,0 +1,4 @@
+/*
+  Content-Security-Policy: default-src 'self'; img-src https: data:; media-src https:; connect-src 'self' https://archive.org https://*.archive.org; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin

@@ -1,19 +1,16 @@
 {
-  "name": "space-jam",
-  "version": "15.0.0",
+  "name": "peysu.fy",
+  "version": "16.0.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "db:local": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js d1 execute DB --local --file=db/schema.sql",
-    "dev": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js dev",
-    "test": "npm run build && node --test",
+    "dev": "node scripts/dev.mjs",
+    "test": "node --test",
     "deploy": "npm test && node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js deploy",
-    "wrangler": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js",
-    "prototype": "npm run build && node scripts/prototype.mjs"
+    "wrangler": "node --env-file=wrangler.env node_modules/wrangler/bin/wrangler.js"
   },
   "devDependencies": {
     "wrangler": "^4.176.2"
