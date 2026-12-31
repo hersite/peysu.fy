@@ -54,9 +54,11 @@ export class MascotCompanion {
     const [name, mate] = this.key.split('|');
     clearTimeout(this.visit);
     this.visit = 0;
+    this.guest = true; // si dormía, se despierta para recibirla
     this.setAvatar(name, from);
+    this.refresh();
     this.react('letter');
-    this.visit = setTimeout(() => { this.visit = 0; this.setAvatar(...(this.after ?? [name, mate])); this.after = null; }, REACTIONS.letter);
+    this.visit = setTimeout(() => { this.visit = 0; this.guest = false; this.setAvatar(...(this.after ?? [name, mate])); this.after = null; this.refresh(); }, REACTIONS.letter);
   }
 
   setAvatar(name, mate = '') {
@@ -96,7 +98,9 @@ export class MascotCompanion {
   }
 
   refresh() {
-    const mood = moodFor({ ...this.props, idle: (performance.now() - this.stopped) / 1000 }), last = this.mood;
+    let mood = moodFor({ ...this.props, idle: (performance.now() - this.stopped) / 1000 });
+    if (this.guest && mood === 'sleep') mood = 'calm';
+    const last = this.mood;
     this.set('outfit', outfitOf(new Date()));
     if (mood === last) return;
     this.mood = mood;
@@ -125,7 +129,7 @@ export class MascotCompanion {
     const move = covers ? 'cover' : nextMove({ mood, genre, recent: this.recent, own: this.avatar?.moves });
     if (!covers) this.recent = [move, ...this.recent].slice(0, 4);
     this.play(move);
-    if (this.mate && Math.random() < .3) this.react('five');
+    if (this.mate && !this.guest && Math.random() < .3) this.react('five');
     this.timer = setTimeout(() => this.cycle(), covers ? 3000 : lengthOf(move, this.beat) * 1000);
   }
 
