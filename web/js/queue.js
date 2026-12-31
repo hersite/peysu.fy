@@ -78,6 +78,12 @@ export class Queue {
     return true;
   }
 
+  // La que sonará sola al terminar la actual.
+  peek() {
+    if (this.repeat === 'one') return this.current;
+    return this.items[this.index + 1]?.track ?? (this.repeat === 'all' ? this.items[0]?.track : null) ?? null;
+  }
+
   back() {
     if (this.index > 0) this.index--;
     else if (this.repeat === 'all' && this.items.length) this.index = this.items.length - 1;

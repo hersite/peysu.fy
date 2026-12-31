@@ -1,4 +1,5 @@
 // Lectura de Archive.org. Sin DOM: se puede probar con Node.
+import { classify } from './genre.js';
 const BASE = 'https://archive.org';
 const first = value => (Array.isArray(value) ? value[0] : value);
 const text = value => String(first(value) ?? '').trim();
@@ -84,6 +85,9 @@ export function parseItem(data) {
   const artist = creator || (artists.size === 1 ? [...artists][0] : artists.size ? 'Varios artistas' : 'Artista desconocido');
   const year = (text(meta.year) || text(meta.date)).match(/[12]\d{3}/)?.[0] ?? '';
   const cover = pickCover(id, files);
+  // El género suele estar solo en el archivo original, no en el MP3 derivado.
+  const byFile = new Map(files.map(f => [f?.name, f]));
+  const about = classify([meta.genre, meta.subject].flat().filter(Boolean).join('; '));
   const tracks = audio.map(file => ({
     id: `${id}/${file.name}`,
     albumId: id,
@@ -91,6 +95,7 @@ export function parseItem(data) {
     artist: text(file.artist) || artist,
     duration: parseLength(file.length),
     url: fileUrl(id, file.name),
+    genre: classify(text(file.genre) || text(byFile.get(file.original)?.genre)) || about,
     cover,
   }));
   return { id, title: tidy(text(meta.title) || id, artist), artist, year, cover, tracks };

@@ -13,8 +13,14 @@ otros enlaces, y sincroniza la colección. Funciona en Cloudflare Workers con D1
 | `web/js/library.js` | Formato de la biblioteca y operaciones sobre ella |
 | `web/js/store.js` | Carga, guardado y conflictos con el otro perfil |
 | `db/schema.sql` | Tabla del catálogo; las demás las crea el Worker |
-| `web/js/mascot-avatar.js` | Dibujos de las mascotas y cuál usa cada perfil |
-| `web/js/mascot-companion.js` | Comportamiento según volumen, avance y reproducción |
+| `web/js/genre.js` | Género de cada canción |
+| `web/js/theme.js` | Colores elegidos, con texto siempre legible |
+| `web/js/mascot-avatar.js` | Dibujos y medidas de las mascotas |
+| `web/js/mascot-dances.js` | Coreografías y qué baile y ropa va con cada género |
+| `web/js/mascot-props.js` | Instrumentos, objetos y ropa |
+| `web/js/mascot-rig.js` | Esqueleto: codos, rodillas, pies y manos |
+| `web/js/mascot-companion.js` | Qué baile o reacción toca en cada momento |
+| `web/mascots.css` | Colores y detalles de las mascotas |
 | `test/` | Pruebas de la API, la biblioteca y el reproductor |
 
 ## Desarrollo local

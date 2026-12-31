@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { derive, EMPTY, ops } from '../web/js/library.js';
+import { artistsOf, derive, EMPTY, ops } from '../web/js/library.js';
 
 const url = name => `https://archive.org/download/disco/${name}.mp3`;
 const track = name => ({ id: `disco/${name}.mp3`, title: name, artist: 'Ana', url: url(name), duration: 60, cover: 'https://x.test/c.jpg' });
@@ -60,4 +60,9 @@ test('el reparto inicial se aplica una sola vez', () => {
   assert.deepEqual(data.tracks.map(t => t.owner), ['hesu', 'hesu', undefined]);
   const shared = run(data, ops.setOwner(['a'], ''));
   assert.equal(run(shared, ops.splitOwners), shared);
+});
+
+test('agrupa por artista, con las colaboraciones en cada uno', () => {
+  const list = artistsOf([{ artist: 'Beyoncé, Ana' }, { artist: 'beyonce' }, { artist: 'Tyler, The Creator' }]);
+  assert.deepEqual(list.map(a => [a.name, a.tracks.length]), [['Ana', 1], ['Beyoncé', 2], ['Tyler, The Creator', 1]]);
 });

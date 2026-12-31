@@ -1,7 +1,10 @@
 import { identifierOf, loadItem, search, thumbUrl } from './archive.js';
+import { artistKey, GENRES, mainArtist, splitArtists } from './genre.js';
+import { artistsOf } from './library.js';
 import { api } from './live.js';
+import { AVATARS } from './mascot-avatar.js';
 import { summaryView } from './summary.js';
-import { button, cover, el, icon, iconButton, openDialog, openMenu, summary, time, toast } from './dom.js';
+import { button, count, cover, el, icon, iconButton, openDialog, openMenu, summary, time, toast } from './dom.js';
 import { PROFILES, request } from './store.js';
 
 const link = (type, id) => `#/${type}/${encodeURIComponent(id)}`;
@@ -10,7 +13,7 @@ const plain = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').to
 // Cada artista lleva a su búsqueda: "Ana, Luis feat. Eva" son tres enlaces.
 export function artistLinks(artist) {
   if (/^(varios artistas|various artists|artista desconocido)$/i.test(artist)) return [artist];
-  return artist.split(/\s*[,;](?!\s*the\b)\s*|\s+(?:feat|ft)\.?\s+/i).filter(Boolean).flatMap((name, i) => [
+  return splitArtists(artist).flatMap((name, i) => [
     i > 0 && ', ',
     el('a', { class: 'go', href: `#/explorar?q=${encodeURIComponent(name)}`, title: `Buscar ${name}` }, name),
   ]);
@@ -19,7 +22,7 @@ const heading = (title, ...extra) => el('div', { class: 'heading' }, el('h1', { 
 const empty = (title, message, action) => el('div', { class: 'empty' }, el('h2', {}, title), el('p', {}, message), action);
 const skeleton = n => el('div', { class: 'grid', 'aria-hidden': 'true' }, Array.from({ length: n }, () => el('div', { class: 'card ghost' }, el('span', { class: 'cover' }), el('i'), el('i'))));
 
-export function createViews({ store, player, live, chooseProfile, refresh }) {
+export function createViews({ store, player, live, chooseProfile, applySettings, refresh }) {
   const play = (tracks, start, context) => { player.play(tracks, start); store.remember(context); };
 
   function nameDialog(title, value, action) {
@@ -137,10 +140,20 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
     store.album(track.albumId) && ['Ir al álbum', () => { location.hash = link('album', track.albumId); }],
     ...extra,
     !store.isSaved(track) && ['Guardar canción…', () => chooseOwner([track], owner => { store.saveTracks([track], owner); toast(`Guardada ${scope(owner)}`); })],
+    ['Género…', () => genreDialog(track)],
     store.track(track.id) && ['Quién la tiene…', () => changeOwner([store.track(track.id)], track.title)],
     store.track(track.id) && [track.loose ? 'Pasar a un álbum…' : 'Cambiar de álbum…', () => assignDialog(store.track(track.id))],
     store.track(track.id) && ['Quitar de la biblioteca', () => toast(`«${track.title}» quitada`, store.removeTrack(track.id)), 'danger'],
   ];
+
+  // Se corrige por artista: vale para todas sus canciones y para los dos perfiles.
+  function genreDialog(track) {
+    const artist = mainArtist(track), current = store.genreOf(track);
+    openDialog(`Género de ${artist || 'esta canción'}`, close => [el('p', { class: 'lead' }, 'Cambia el baile de los muñequitos en todas las canciones de este artista.'),
+      el('div', { class: 'choices' }, Object.entries(GENRES).map(([key, name]) => el('button', {
+        type: 'button', 'aria-pressed': String(key === current), onclick: () => { close(); store.setGenre(artistKey(artist), key); toast(`${artist}: ${name}`); },
+      }, el('span', {}, el('strong', {}, name)))))]);
+  }
 
   function assignDialog(track) {
     openDialog('Elegir álbum', close => {
@@ -277,6 +290,62 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
         ])))))));
   }
 
+  function sorting(params, base) {
+    const sort = params.get('orden') ?? 'recientes', field = { titulo: 'title', artista: 'artist' }[sort];
+    return {
+      order: list => (field ? [...list].sort((a, b) => a[field].localeCompare(b[field], 'es', { numeric: true })) : list),
+      select: el('select', { 'aria-label': 'Ordenar', onchange: event => { location.hash = `${base}orden=${event.target.value}`; } },
+        [['recientes', 'Recientes'], ['titulo', 'Título'], ['artista', 'Artista']].map(([value, label]) => el('option', { value, selected: value === sort }, label))),
+    };
+  }
+  const artistArt = ({ tracks }, url = false) => {
+    const src = [...tracks].sort((a, b) => a.loose - b.loose).map(t => store.coverOf(t)).find(Boolean) ?? '';
+    return url ? src : cover(src, 'round-cover');
+  };
+
+  /* ---------- Ajustes ---------- */
+  const row = (title, detail, ...controls) => el('div', {}, el('span', {}, el('strong', {}, title), el('small', {}, detail)), ...controls);
+  const BACKGROUNDS = [['Predeterminado', ''], ['Azul noche', '#0d1424'], ['Ciruela', '#1c1024'], ['Bosque', '#0e1a14'], ['Vino', '#210d14'], ['Crema', '#f6ecd9'], ['Lavanda', '#e9e4f8']];
+  const ACCENTS = [['Predeterminado', ''], ['Rosa', '#ff7eb6'], ['Coral', '#ff7a5c'], ['Verde', '#5fd38a'], ['Celeste', '#5cc8f2'], ['Lila', '#b79cff'], ['Rojo', '#e5484d']];
+
+  function colorRow(key, title, detail, presets, fallback) {
+    const box = el('div', { class: 'swatches', role: 'group', 'aria-label': title });
+    const save = value => { store.setSetting(key, value); draw(); };
+    function draw() {
+      const now = store.settingsOf()[key], custom = Boolean(now) && !presets.some(([, value]) => value === now);
+      const input = el('input', { type: 'color', value: now || fallback, 'aria-label': `${title}: elegir otro`, title: 'Elegir otro color', class: custom ? 'chosen' : null,
+        oninput: event => applySettings({ [key]: event.target.value }), onchange: event => save(event.target.value) });
+      box.replaceChildren(...presets.map(([name, value]) => {
+        const swatch = el('button', { type: 'button', class: 'swatch', 'aria-label': name, title: name, 'aria-pressed': String(now === value), onclick: () => save(value) });
+        swatch.style.background = value || fallback;
+        return swatch;
+      }), input);
+    }
+    draw();
+    return row(title, detail, box);
+  }
+
+  function mascotPicker() {
+    const box = el('div', { class: 'mascots', role: 'group', 'aria-label': 'Muñequito' });
+    const draw = () => box.replaceChildren(...Object.entries(AVATARS).map(([key, { name, face }]) => el('button', {
+      type: 'button', 'aria-pressed': String(store.settingsOf().mascot === key), onclick: () => { store.setSetting('mascot', key); draw(); },
+    }, el('span', { class: `avatar ${key}-bg` }, face()), name)));
+    draw();
+    return box;
+  }
+
+  function fadeRows() {
+    const { crossfade, fadeSeconds } = store.settingsOf(), label = n => `${count(n, 'segundo', 'segundos')}`;
+    const text = el('small', {}, label(fadeSeconds));
+    const range = el('input', { type: 'range', min: 1, max: 12, value: fadeSeconds, 'aria-label': 'Duración del crossfade', disabled: !crossfade,
+      oninput: event => { text.textContent = label(Number(event.target.value)); fill(); }, onchange: event => store.setSetting('fadeSeconds', Number(event.target.value)) });
+    const fill = () => range.style.setProperty('--fill', `${(range.value - 1) / 11 * 100}%`);
+    fill();
+    return [row('Crossfade', player.canFade ? 'Mezcla el final de una canción con el inicio de la siguiente.' : 'Este navegador no permite mezclar canciones.',
+      el('input', { type: 'checkbox', role: 'switch', class: 'switch', 'aria-label': 'Crossfade', checked: crossfade, disabled: !player.canFade, onchange: event => { range.disabled = !event.target.checked; store.setSetting('crossfade', event.target.checked); } })),
+    el('div', {}, el('span', {}, el('strong', {}, 'Duración'), text), range)];
+  }
+
   const views = {
     inicio() {
       const recent = store.recent.map(({ type, id }) => {
@@ -294,23 +363,39 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
     resumen: (_, params) => summaryView(params, { store, coverById, playById }),
 
     albumes(_, params) {
-      const tab = ['canciones', 'sueltas'].includes(params.get('ver')) ? params.get('ver') : 'albumes';
-      const sort = params.get('orden') ?? 'recientes';
-      const tabs = el('nav', { class: 'tabs', 'aria-label': 'Biblioteca' },
-        el('a', { href: '#/albumes', 'aria-current': tab === 'albumes' ? 'page' : null }, 'Álbumes'),
-        el('a', { href: '#/albumes?ver=canciones', 'aria-current': tab === 'canciones' ? 'page' : null }, 'Canciones'),
-        el('a', { href: '#/albumes?ver=sueltas', 'aria-current': tab === 'sueltas' ? 'page' : null }, `Sin álbum (${store.loose.length})`));
-      const field = { titulo: 'title', artista: 'artist' }[sort];
-      const order = list => (field ? [...list].sort((a, b) => a[field].localeCompare(b[field], 'es', { numeric: true })) : list);
-      const select = el('select', {
-        'aria-label': 'Ordenar',
-        onchange: event => { location.hash = `#/albumes?ver=${tab}&orden=${event.target.value}`; },
-      }, [['recientes', 'Recientes'], ['titulo', 'Título'], ['artista', 'Artista']].map(([value, label]) => el('option', { value, selected: value === sort }, label)));
-      const songs = tab === 'albumes' ? null : order(tab === 'canciones' ? store.tracks : store.loose);
-      return [heading('Álbumes', select), tabs,
-        songs ? trackList(songs, { showCover: true })
-          : store.albums.length ? grid(order(store.albums).map(albumCard))
-            : empty('Todavía no hay álbumes', 'Busca uno en Archive.org y guárdalo aquí.', el('a', { class: 'btn primary', href: '#/explorar' }, 'Explorar'))];
+      const { select, order } = sorting(params, '#/albumes?');
+      return [heading('Álbumes', select),
+        store.albums.length ? grid(order(store.albums).map(albumCard))
+          : empty('Todavía no hay álbumes', 'Busca uno en Archive.org y guárdalo aquí.', el('a', { class: 'btn primary', href: '#/explorar' }, 'Explorar'))];
+    },
+
+    canciones(_, params) {
+      const loose = params.get('ver') === 'sueltas', { select, order } = sorting(params, `#/canciones?${loose ? 'ver=sueltas&' : ''}`);
+      const songs = order(loose ? store.loose : store.tracks);
+      return [heading('Canciones', select), el('nav', { class: 'tabs', 'aria-label': 'Filtrar canciones' },
+        el('a', { href: '#/canciones', 'aria-current': loose ? null : 'page' }, `Todas (${store.tracks.length})`),
+        el('a', { href: '#/canciones?ver=sueltas', 'aria-current': loose ? 'page' : null }, `Sin álbum (${store.loose.length})`)),
+      songs.length ? trackList(songs, { showCover: true }) : empty(loose ? 'Todas tus canciones tienen álbum' : 'Todavía no hay canciones', loose ? 'Aquí aparecerán las que guardes sueltas.' : 'Busca música en Archive.org y guárdala aquí.')];
+    },
+
+    artistas(_, params) {
+      const most = params.get('orden') === 'canciones', artists = artistsOf(store.tracks);
+      if (most) artists.sort((a, b) => b.tracks.length - a.tracks.length);
+      return [heading('Artistas', el('select', { 'aria-label': 'Ordenar', onchange: event => { location.hash = `#/artistas?orden=${event.target.value}`; } },
+        [['nombre', 'Nombre'], ['canciones', 'Más canciones']].map(([value, label]) => el('option', { value, selected: (value === 'canciones') === most }, label)))),
+      artists.length ? grid(artists.map(artist => card({ href: link('artista', artist.name), art: artistArt(artist), title: artist.name, subtitle: count(artist.tracks.length, 'canción', 'canciones'), onplay: () => play(artist.tracks) })), 'round')
+        : empty('Todavía no hay artistas', 'Aparecerán cuando guardes música.')];
+    },
+
+    artista(id) {
+      const artist = artistsOf(store.tracks).find(a => a.key === artistKey(id));
+      const explore = el('a', { class: 'btn', href: `#/explorar?q=${encodeURIComponent(id)}` }, icon('search'), 'Buscar más');
+      if (!artist) return [heading('Artista no encontrado'), explore];
+      const { name, tracks } = artist, inside = new Set(tracks.map(t => t.albumId)), albums = store.albums.filter(a => inside.has(a.id));
+      const genre = GENRES[store.genreOf({ ...tracks[0], artist: name })];
+      return [hero({ kind: 'Artista', title: name, meta: [genre, albums.length && count(albums.length, 'álbum', 'álbumes'), summary(tracks)].filter(Boolean).join(' · '), art: artistArt(artist), tint: artistArt(artist, true), tracks, actions: [explore] }),
+        albums.length > 0 && section('Álbumes', null, grid(albums.map(albumCard))),
+        section('Canciones', null, trackList(tracks, { showCover: true }))];
     },
 
     album(id) {
@@ -388,10 +473,14 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
 
     ajustes: () => [heading('Ajustes'),
       el('div', { class: 'settings' },
-        el('label', {}, el('span', {}, el('strong', {}, 'Perfil'), el('small', {}, 'Cada perfil tiene sus favoritas.')),
+        el('label', {}, el('span', {}, el('strong', {}, 'Perfil'), el('small', {}, 'Cada perfil tiene sus favoritas, colores y muñequito.')),
           el('select', { onchange: event => chooseProfile(event.target.value) }, Object.entries(PROFILES).map(([value, label]) => el('option', { value, selected: value === store.profile }, label)))),
-        el('label', {}, el('span', {}, el('strong', {}, 'Tema'), el('small', {}, 'Oscuro o claro.')),
-          el('select', { onchange: event => store.set('theme', event.target.value) }, [['dark', 'Oscuro'], ['light', 'Claro']].map(([value, label]) => el('option', { value, selected: value === store.prefs.theme }, label)))),
+        el('label', {}, el('span', {}, el('strong', {}, 'Tema'), el('small', {}, 'Oscuro o claro. Quita el color de fondo elegido.')),
+          el('select', { onchange: event => { if (store.settingsOf().bg) store.setSetting('bg', ''); store.set('theme', event.target.value); } }, [['dark', 'Oscuro'], ['light', 'Claro']].map(([value, label]) => el('option', { value, selected: value === store.prefs.theme }, label)))),
+        colorRow('bg', 'Color de fondo', 'El texto se ajusta solo para que se lea bien.', BACKGROUNDS, store.prefs.theme === 'light' ? '#fbfaf8' : '#100f0d'),
+        colorRow('accent', 'Color de los botones', 'También cambia barras y detalles.', ACCENTS, '#f2a93b'),
+        el('div', { class: 'stacked' }, el('span', {}, el('strong', {}, 'Muñequito'), el('small', {}, 'Baila según el género y el volumen. Tócalo o acarícialo.')), mascotPicker()),
+        ...fadeRows(),
         el('div', {}, el('span', {}, el('strong', {}, 'Copia de seguridad'), el('small', {}, `${store.tracks.length} canciones, ${store.albums.length} álbumes y ${store.playlists.length} playlists.`)),
           button('Descargar', () => {
             const favorites = store.favoriteIds, blob = new Blob([JSON.stringify({ ...store.data, format: 'mi-espacio-v11', createdAt: new Date().toISOString(), v12: { favorites } }, null, 2)], { type: 'application/json' });
@@ -424,5 +513,5 @@ export function createViews({ store, player, live, chooseProfile, refresh }) {
     tracks.length ? trackList(tracks, { context }) : empty('Sin audio reproducible', 'Esta publicación no tiene archivos que el navegador pueda reproducir.')];
   }
 
-  return { views, presenceCards, inboxSection, newPlaylist, trackMenu, favoriteButton };
+  return { views, presenceCards, inboxSection, newPlaylist, trackMenu, favoriteButton, genreDialog };
 }

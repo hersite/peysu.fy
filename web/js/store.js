@@ -1,8 +1,11 @@
 import { identifierOf, loadItem } from './archive.js';
+import { genreOf } from './genre.js';
 import { derive, EMPTY, ops } from './library.js';
 
-const PREFS = 'peysufy-preferencias', PROFILE_KEY = 'peysufy-perfil', DURATIONS = 'peysufy-duraciones';
+const PREFS = 'peysufy-preferencias', PROFILE_KEY = 'peysufy-perfil', DURATIONS = 'peysufy-duraciones', GENRES = 'peysufy-generos';
 export const PROFILES = { hesu: 'Hesu', pey: 'Pey' };
+const MASCOT_OF = { hesu: 'pinguino', pey: 'pantera' };
+const SETTINGS = { bg: '', accent: '', crossfade: false, fadeSeconds: 6 };
 
 const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sin espacio: solo se pierde la preferencia */ } };
@@ -25,6 +28,7 @@ export class Store extends EventTarget {
     super();
     this.prefs = { theme: 'dark', recents: {}, ...read(PREFS, {}) };
     this.durations = read(DURATIONS, {});
+    this.genres = read(GENRES, {});
     this.favoriteIds = { hesu: [], pey: [] };
     this.pending = [];
     // El perfil es de cada ventana (así se pueden abrir los dos a la vez);
@@ -43,7 +47,7 @@ export class Store extends EventTarget {
   adopt(data, revision = this.revision) {
     this.data = data;
     this.revision = revision;
-    this.view = derive(data, this.durations, this.profile);
+    this.view = derive(data, this.durations, this.profile, this.genres);
   }
 
   async load() {
@@ -63,10 +67,10 @@ export class Store extends EventTarget {
     try { await this.load(); } catch { /* se reintenta en la próxima consulta */ } finally { this.syncing = false; }
   }
 
-  apply(op) {
+  apply(op, structural = true) {
     this.adopt(op(this.data));
     this.pending.push(op);
-    this.changed();
+    this.changed(structural);
     void this.flush();
   }
 
@@ -130,6 +134,11 @@ export class Store extends EventTarget {
     return album ? (album.custom ? album.cover : '') : this.playlist(id)?.cover ?? '';
   }
 
+  genreOf(track) { return genreOf(this.known(track.id) ?? track, this.data.genres); }
+  setGenre(artist, genre) { this.apply(ops.setGenre(artist, genre)); }
+  settingsOf(profile = this.profile) { return { ...SETTINGS, mascot: MASCOT_OF[profile] ?? 'pinguino', ...this.data.settings?.[profile] }; }
+  setSetting(key, value) { if (this.profile) this.apply(ops.setSetting(this.profile, key, value), false); }
+
   /* ---------- Cambios en la biblioteca ---------- */
   setCover(id, url) { this.apply(ops.setCover(id, url)); }
   saveAlbum(album, owner) { this.apply(ops.saveAlbum(album, this.who(owner))); }
@@ -185,6 +194,7 @@ export class Store extends EventTarget {
       this.changed(false);
     };
     set(active);
+    if (active) this.emit('favorite');
     try { await request('/api/v12/favorite', { method: 'POST', body: { profile, trackId: id, active } }); } catch (error) {
       set(!active);
       this.emit(error.status === 401 ? 'auth' : 'rejected', 'No se pudo guardar la favorita. Revisa tu conexión.');
@@ -207,17 +217,18 @@ export class Store extends EventTarget {
     write(PREFS, this.prefs);
   }
 
-  // La biblioteca antigua no guardaba duraciones: se piden una vez a Archive.org,
+  // La biblioteca antigua no guardaba duraciones ni géneros: se piden una vez a Archive.org,
   // de una en una, y quedan en este navegador.
   async fillDurations() {
-    const missing = new Set(this.tracks.filter(t => !t.duration && !(t.url in this.durations)).map(t => identifierOf(t.url)).filter(Boolean));
+    const missing = new Set(this.tracks.filter(t => !(t.duration || t.url in this.durations) || !(t.url in this.genres)).map(t => identifierOf(t.url)).filter(Boolean));
     for (const id of missing) {
       try {
-        for (const track of (await loadItem(id)).tracks) this.durations[track.url] = track.duration;
+        for (const track of (await loadItem(id)).tracks) { this.durations[track.url] = track.duration; this.genres[track.url] = track.genre; }
         // Las que ya no estén en la publicación no se vuelven a pedir.
-        for (const track of this.tracks) if (identifierOf(track.url) === id) this.durations[track.url] ??= 0;
+        for (const track of this.tracks) if (identifierOf(track.url) === id) { this.durations[track.url] ??= 0; this.genres[track.url] ??= ''; }
       } catch { continue; }
       write(DURATIONS, this.durations);
+      write(GENRES, this.genres);
       this.adopt(this.data);
       this.emit('durations');
       await new Promise(resolve => setTimeout(resolve, 250));

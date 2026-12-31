@@ -3,6 +3,7 @@
 // Los campos que no conoce se dejan intactos. Cada operación recibe la biblioteca
 // y devuelve otra; así se puede repetir sobre una versión más reciente.
 import { identifierOf, thumbUrl } from './archive.js';
+import { artistKey, splitArtists } from './genre.js';
 
 export const EMPTY = { version: 11, format: 'mi-espacio-cloud-v1', tracks: [], playlists: [], listeningHistory: [], v11: { folders: [], albums: [] } };
 const albumsOf = data => data.v11?.albums ?? [];
@@ -12,7 +13,7 @@ const own = (track, owner) => { const { owner: _, ...rest } = track; return owne
 const withAlbums = (data, albums) => ({ ...data, v11: { ...data.v11, albums } });
 const findTrack = (data, track) => data.tracks.find(t => t.id === track.id) ?? data.tracks.find(t => t.url === track.url);
 
-export function derive(data, durations = {}, profile = null) {
+export function derive(data, durations = {}, profile = null, genres = {}) {
   const albums = new Map(albumsOf(data).map(a => [a.id, {
     id: a.id, title: a.name, artist: a.artist, year: a.year ?? '', cover: a.cover ?? '', custom: a.baseCover !== undefined, tracks: [], hidden: 0,
   }]));
@@ -20,7 +21,7 @@ export function derive(data, durations = {}, profile = null) {
     const album = albums.get(t.albumId), item = identifierOf(t.url);
     const track = {
       id: t.id, albumId: album?.id ?? item, owner: t.owner ?? '', loose: !album, title: t.title, artist: t.artist, url: t.url,
-      duration: t.duration || durations[t.url] || 0, cover: album?.cover || t.cover || (item && thumbUrl(item)),
+      duration: t.duration || durations[t.url] || 0, genre: t.genre || genres[t.url] || '', cover: album?.cover || t.cover || (item && thumbUrl(item)),
     };
     if (visible(t, profile)) album?.tracks.push(track);
     else if (album) album.hidden++;
@@ -36,9 +37,22 @@ export function derive(data, durations = {}, profile = null) {
   };
 }
 
+// Cada artista con sus canciones; una colaboración cuenta para todos.
+export function artistsOf(tracks) {
+  const artists = new Map();
+  for (const track of tracks) {
+    for (const name of new Set(splitArtists(track.artist))) {
+      const key = artistKey(name);
+      if (!artists.has(key)) artists.set(key, { key, name, tracks: [] });
+      artists.get(key).tracks.push(track);
+    }
+  }
+  return [...artists.values()].sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
+}
+
 const stored = (track, id, albumId, owner) => own({
   id, type: 'url', title: track.title, artist: track.artist, url: track.url, filename: '', source: 'Archive.org',
-  albumId, ...(track.duration && { duration: track.duration }), ...(!albumId && track.cover && { cover: track.cover }),
+  albumId, ...(track.duration && { duration: track.duration }), ...(track.genre && { genre: track.genre }), ...(!albumId && track.cover && { cover: track.cover }),
 }, owner);
 const number = tracks => tracks.map((t, position) => ({ ...t, position }));
 // who: { profile, owner }. Quién añade y para quién ('' = los dos). Lo que ya tenía
@@ -53,6 +67,10 @@ const addMissing = (data, tracks, who = {}) => {
 const editPlaylist = (data, id, change) => ({ ...data, playlists: data.playlists.map(p => (p.id === id ? { ...p, ...change(p) } : p)) });
 
 export const ops = {
+  // Ajustes de cada perfil y géneros corregidos: viajan con la biblioteca.
+  setSetting: (profile, key, value) => data => ({ ...data, settings: { ...data.settings, [profile]: { ...data.settings?.[profile], [key]: value } } }),
+  setGenre: (artist, genre) => data => ({ ...data, genres: { ...data.genres, [artist]: genre } }),
+
   ensure: (tracks, who) => data => addMissing(data, tracks, who),
   setOwner: (ids, owner) => data => {
     const chosen = new Set(ids);

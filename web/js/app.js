@@ -1,28 +1,41 @@
 import { identifierOf, parseIdentifier } from './archive.js';
 import { cover, el, icon, iconButton, openMenu, time, toast } from './dom.js';
 import { Knob } from './knob.js';
-import { AVATARS, MASCOT_OF } from './mascot-avatar.js';
+import { GENRES } from './genre.js';
+import { AVATARS } from './mascot-avatar.js';
 import { MascotCompanion } from './mascot-companion.js';
 import { Player } from './player.js';
 import { api, Live } from './live.js';
 import { PROFILES, request as call, Store } from './store.js';
+import { palette, VARS } from './theme.js';
 import { artistLinks, createViews } from './views.js';
 
 const $ = id => document.getElementById(id);
 const store = new Store();
-const player = new Player($('audio'));
+const player = new Player($('audio'), $('audio-next'));
 const main = $('main');
-const mascot = new MascotCompanion($('buddy'));
-mascot.setAvatar('wafle');
+const nowBuddy = el('div', { class: 'buddy now-buddy', data: { mood: 'sleep' } });
+const mascot = new MascotCompanion($('buddy'), nowBuddy);
+const mascotOf = key => { const { mascot: name } = store.settingsOf(key); return Object.hasOwn(AVATARS, name) ? name : 'pinguino'; };
+
+// Colores y crossfade del perfil activo. «draft» muestra un color antes de guardarlo.
+function applySettings(draft = {}) {
+  const settings = { ...store.settingsOf(), ...draft }, root = document.documentElement;
+  const colors = palette({ ...settings, theme: store.prefs.theme });
+  root.dataset.theme = colors?.scheme ?? store.prefs.theme;
+  for (const name of VARS) { if (colors?.vars[name]) root.style.setProperty(name, colors.vars[name]); else root.style.removeProperty(name); }
+  player.crossfade = settings.crossfade === true ? Math.min(12, Math.max(1, Number(settings.fadeSeconds) || 6)) : 0;
+}
+mascot.setAvatar('pinguino');
 const coverOf = track => store.coverOf(track);
 player.coverOf = coverOf;
 const live = new Live(player, () => store.profile, coverOf);
-const { views, presenceCards, inboxSection, newPlaylist, trackMenu, favoriteButton } =
-  createViews({ store, player, live, chooseProfile, refresh: () => render() });
+const { views, presenceCards, inboxSection, newPlaylist, trackMenu, favoriteButton, genreDialog } =
+  createViews({ store, player, live, chooseProfile, applySettings, refresh: () => render() });
 
 /* ---------- Navegación ---------- */
-const SECTIONS = [['inicio', 'Inicio', 'home'], ['albumes', 'Álbumes', 'album'], ['playlists', 'Playlists', 'list'], ['explorar', 'Explorar', 'search']];
-const PARENT = { resumen: 'inicio', album: 'albumes', playlist: 'playlists', favoritas: 'playlists', archivo: 'explorar' };
+const SECTIONS = [['inicio', 'Inicio', 'home'], ['albumes', 'Álbumes', 'album'], ['artistas', 'Artistas', 'artist'], ['canciones', 'Canciones', 'song'], ['playlists', 'Playlists', 'list'], ['explorar', 'Explorar', 'search']];
+const PARENT = { resumen: 'inicio', album: 'albumes', artista: 'artistas', playlist: 'playlists', favoritas: 'playlists', archivo: 'explorar' };
 const scrolls = new Map();
 let shown = '', request = new AbortController();
 
@@ -65,10 +78,11 @@ async function render() {
 }
 
 function renderNav(active) {
-  const items = () => SECTIONS.map(([name, label, symbol]) =>
+  const items = list => list.map(([name, label, symbol]) =>
     el('a', { href: `#/${name}`, 'aria-current': name === active ? 'page' : null }, icon(symbol), el('span', {}, label)));
-  $('nav').replaceChildren(...items());
-  $('tabbar').replaceChildren(...items());
+  $('nav').replaceChildren(...items(SECTIONS));
+  // En el celular se explora desde el buscador de arriba.
+  $('tabbar').replaceChildren(...items(SECTIONS.filter(([name]) => name !== 'explorar')));
   $('side-playlists').replaceChildren(
     ...[['#/favoritas', 'Favoritas'], ...store.playlists.map(p => [`#/playlist/${encodeURIComponent(p.id)}`, p.name])]
       .map(([href, label]) => el('a', { href, 'aria-current': location.hash === href ? 'page' : null }, label)));
@@ -86,8 +100,8 @@ function chooseProfile(profile) {
   toast(`Ahora escuchas como ${PROFILES[profile]}`);
 }
 
-const avatar = key => el('span', { class: `avatar ${live.of(key).status} drawn ${MASCOT_OF[key]}-bg`, 'aria-hidden': 'true' },
-  AVATARS[MASCOT_OF[key]].face());
+const avatar = key => el('span', { class: `avatar ${live.of(key).status} drawn ${mascotOf(key)}-bg`, 'aria-hidden': 'true' },
+  AVATARS[mascotOf(key)].face());
 
 function renderPeople() {
   const box = $('people-side');
@@ -108,6 +122,8 @@ live.addEventListener('session', event => { renderPeople(); if (event.detail) to
 function renderSession() {
   const guest = Object.keys(PROFILES).find(key => key !== store.profile && live.of(key).following === store.profile);
   const box = $('session');
+  // La barra de progreso también lleva al muñequito.
+  if (mascot.setAvatar(mascotOf(store.profile), live.following || guest ? mascotOf(live.following || guest) : '')) renderPlayer();
   box.hidden = !live.following && !guest;
   if (box.hidden) return;
   replaceKeepingFocus(box, icon('together'), el('span', {}, live.following ? `Escuchando con ${PROFILES[live.following]}` : `${PROFILES[guest]} escucha contigo`),
@@ -122,6 +138,7 @@ function markSeen() {
 }
 live.addEventListener('inbox', event => {
   const [share] = event.detail;
+  if (share) mascot.deliver(mascotOf(Object.keys(PROFILES).find(key => key !== store.profile)));
   if (share) toast(`Te enviaron «${share.track.title}»`, () => player.play([share.track]), 'Escuchar');
   $('inbox')?.replaceChildren(inboxSection());
   document.body.classList.toggle('has-mail', unseen() > 0);
@@ -154,7 +171,7 @@ function askProfile() {
 // Tocadiscos: la portada es el disco. El brazo avanza con la canción.
 function turntable(src) {
   const box = el('span', { class: 'turntable', 'aria-hidden': 'true' }, el('span', { class: 'disc' }, cover(src)));
-  box.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 108 80"><g class="arm"><path d="M94 6v44l-5 9"/><path class="head" d="m90.500 56-4.500 8.500"/><path class="weight" d="M94 3v5"/></g><circle cx="94" cy="14" r="5.500"/><circle class="led" cx="100" cy="72.500" r="1.200"/></svg>');
+  box.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 108 80"><g class="tonearm"><path d="M94 6v44l-5 9"/><path class="head" d="m90.500 56-4.500 8.500"/><path class="weight" d="M94 3v5"/></g><circle cx="94" cy="14" r="5.500"/><circle class="led" cx="100" cy="72.500" r="1.200"/></svg>');
   return box;
 }
 
@@ -170,9 +187,11 @@ store.addEventListener('durations', () => {
     if (duration) row.querySelector('.duration').textContent = time(duration);
   }
 });
+store.addEventListener('favorite', () => mascot.react('love'));
 live.addEventListener('library', event => void store.sync(event.detail));
 store.addEventListener('change', event => {
-  document.documentElement.dataset.theme = store.prefs.theme;
+  applySettings();
+  renderPeople();
   if (event.detail.structural || route().name === 'favoritas') void render();
   if (event.detail.structural) renderPlayer();
   for (const node of document.querySelectorAll('[data-fav]')) {
@@ -218,12 +237,12 @@ function replaceKeepingFocus(box, ...nodes) {
 
 const albumLink = track => el('a', { class: 'go', href: `#/${store.album(track.albumId) ? 'album' : 'archivo'}/${encodeURIComponent(store.album(track.albumId) ? track.albumId : identifierOf(track.url) || track.albumId)}`, title: 'Ir al álbum' }, track.title);
 
-let shownTrack = '';
+let shownTrack = '', playedId = '';
 function renderPlayer() {
   const track = player.current;
   document.body.classList.toggle('has-player', Boolean(track));
   if (!track) return;
-  const art = coverOf(track), key = JSON.stringify([track.id, art, store.profile, Boolean(store.album(track.albumId))]);
+  const art = coverOf(track), key = JSON.stringify([track.id, art, store.profile, Boolean(store.album(track.albumId)), store.genreOf(track)]);
   if (shownTrack !== key) {
     shownTrack = key;
     $('deck-open').replaceChildren(turntable(art));
@@ -232,13 +251,14 @@ function renderPlayer() {
     $('bar-meta').replaceChildren(turntable(art), el('span', { class: 'track-text' }, el('strong', {}, track.title), el('small', {}, track.artist)));
     $('bar-meta').setAttribute('aria-label', `Abrir reproductor: ${track.title}, de ${track.artist}`);
     $('bar-fav').replaceChildren(favoriteButton(track));
-    $('now-main').replaceChildren(cover(art, 'large'),
+    $('now-main').replaceChildren(el('div', { class: 'now-art' }, cover(art, 'large'), nowBuddy),
       el('div', { class: 'now-title' }, el('div', { class: 'track-text' }, el('h2', {}, albumLink(track)), el('p', {}, artistLinks(track.artist))), favoriteButton(track),
-        iconButton('more', 'Más opciones', event => openMenu(event.currentTarget, trackMenu(track).slice(2).map(item => item && [item[0], () => { $('now').close(); item[1](); }])))));
+        iconButton('more', 'Más opciones', event => openMenu(event.currentTarget, trackMenu(track).slice(2).map(item => item && [item[0], () => { void closeNow(); item[1](); }])))),
+      el('button', { type: 'button', class: 'genre', title: 'Cambiar el género', onclick: () => genreDialog(track) }, `Género: ${GENRES[store.genreOf(track)]}`));
   }
   document.body.classList.toggle('spinning', player.playing && !player.loading);
-  mascot.setAvatar(MASCOT_OF[store.profile] ?? 'wafle');
-  mascot.update({ isPlaying: player.playing });
+  mascot.update({ isPlaying: player.playing, genre: store.genreOf(track) });
+  if (playedId !== track.id) { if (playedId) mascot.react('hop'); playedId = track.id; }
   replaceKeepingFocus($('bar-controls'), transport(), seekBar());
   replaceKeepingFocus($('now-controls'), seekBar(), transport());
   renderQueue();
@@ -247,12 +267,16 @@ function renderPlayer() {
 }
 
 function renderQueue() {
-  const { upcoming } = player.queue;
-  $('queue').replaceChildren(el('h3', {}, 'A continuación'), upcoming.length
-    ? el('ol', { class: 'queue-list' }, upcoming.slice(0, 50).map(({ key, track }) => el('li', {}, cover(coverOf(track), 'tiny'),
+  const { upcoming } = player.queue, box = $('queue');
+  // Pausar o quitar una canción no mueve la lista; cambiar de canción la lleva al inicio.
+  const scroll = box.dataset.track === player.current?.id ? box.scrollTop : 0;
+  box.dataset.track = player.current?.id ?? '';
+  box.replaceChildren(el('h3', {}, 'A continuación'), upcoming.length
+    ? el('ol', { class: 'queue-list' }, upcoming.slice(0, 200).map(({ key, track }) => el('li', {}, cover(coverOf(track), 'tiny'),
       el('button', { type: 'button', class: 'track-text', onclick: () => player.jump(key) }, el('strong', {}, track.title), el('small', {}, track.artist)),
       iconButton('close', `Quitar ${track.title} de la cola`, () => player.removeFromQueue(key)))))
     : el('p', { class: 'lead' }, 'No hay más canciones en la cola.'));
+  box.scrollTop = scroll;
 }
 
 function updateTime() {
@@ -283,18 +307,29 @@ player.addEventListener('time', updateTime);
 player.addEventListener('fail', event => toast(`No se pudo reproducir «${event.detail?.title}». Prueba con otra canción.`));
 
 const openNow = () => { if (player.current && !$('now').open) $('now').showModal(); };
+// Baja suavemente antes de cerrarse.
+async function closeNow() {
+  const dialog = $('now');
+  if (!dialog.open || dialog.classList.contains('closing')) return;
+  dialog.classList.add('closing');
+  const finished = Promise.allSettled(dialog.getAnimations().map(animation => animation.finished));
+  await Promise.race([finished, new Promise(resolve => setTimeout(resolve, 500))]);
+  dialog.classList.remove('closing');
+  dialog.close();
+}
+$('now').addEventListener('cancel', event => { event.preventDefault(); void closeNow(); });
 $('bar-meta').addEventListener('click', openNow);
 $('deck-open').addEventListener('click', openNow);
 $('open-queue').append(icon('queue'));
 $('open-queue').addEventListener('click', () => { openNow(); $('queue').scrollIntoView({ block: 'nearest' }); });
 $('close-now').append(icon('down'));
-$('close-now').addEventListener('click', () => $('now').close());
-$('now-main').addEventListener('click', event => { if (event.target.closest('a')) $('now').close(); });
+$('close-now').addEventListener('click', closeNow);
+$('now-main').addEventListener('click', event => { if (event.target.closest('a')) void closeNow(); });
 $('add-playlist').append(icon('plus'));
 for (const node of document.querySelectorAll('.settings-link')) node.prepend(icon('settings'));
 $('search-form').prepend(icon('search'));
 new Knob($('volume'), (value, max) => {
-  player.audio.volume = value / max;
+  player.setVolume(value / max);
   document.body.classList.toggle('eleven', value === max);
   mascot.update({ volume: value / max * 100 });
 });
@@ -306,12 +341,12 @@ addEventListener('keydown', event => {
   const action = {
     ' ': () => player.toggle(), n: () => player.next(), b: () => player.previous(),
     f: () => player.current && void store.toggleFavorite(player.current),
-    q: () => ($('now').open ? $('now').close() : openNow()), '/': () => $('search').focus(),
+    q: () => ($('now').open ? closeNow() : openNow()), '/': () => $('search').focus(),
   }[event.key.toLowerCase()];
   if (action) { event.preventDefault(); action(); }
 });
 
-document.documentElement.dataset.theme = store.prefs.theme;
+applySettings();
 
 // La clave privada abre la sesión de este equipo durante 7 días.
 function askKey() {
