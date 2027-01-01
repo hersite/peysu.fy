@@ -111,18 +111,28 @@ async function getJSON(url, signal) {
 export const loadItem = async (id, signal) =>
   parseItem(await getJSON(`${BASE}/metadata/${encodeURIComponent(id)}`, signal));
 
-export async function search(term, page = 1, signal) {
-  const safe = term.replace(/[\\"(){}[\]:+~^*?!|&/]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!safe) return { items: [], total: 0 };
-  const params = new URLSearchParams({ q: `mediatype:audio AND "${safe}"`, rows: 24, page, output: 'json', 'sort[]': 'downloads desc' });
+const plain = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const wordsOf = term => term.replace(/[\\"(){}[\]:+~^*?!|&/,;]/g, ' ').split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word));
+// Cada palabra debe estar en el título o en el artista. Con «wide» vale en cualquier
+// parte de la ficha (descripción, etiquetas…): encuentra más, pero de todo.
+export function queryOf(term, wide = false) {
+  const words = wordsOf(term);
+  if (!words.length) return '';
+  return `mediatype:audio AND ${wide ? `"${words.join(' ')}"` : words.map(word => `(title:"${word}" OR creator:"${word}")`).join(' AND ')}`;
+}
+
+export async function search(term, { page = 1, wide = false, signal } = {}) {
+  const query = queryOf(term, wide), rows = 48;
+  if (!query) return { items: [], total: 0, more: false };
+  const params = new URLSearchParams({ q: query, rows, page, output: 'json', 'sort[]': 'downloads desc' });
   for (const field of ['identifier', 'title', 'creator', 'year']) params.append('fl[]', field);
   const { response } = await getJSON(`${BASE}/advancedsearch.php?${params}`, signal);
   if (!Array.isArray(response?.docs)) throw Error('Archive.org devolvió una respuesta inesperada.');
-  return {
-    total: response.numFound,
-    items: response.docs.map(doc => ({
-      id: doc.identifier, title: text(doc.title) || doc.identifier,
-      artist: text(doc.creator) || 'Artista desconocido', year: text(doc.year), cover: thumbUrl(doc.identifier),
-    })),
-  };
+  const items = response.docs.map(doc => ({
+    id: doc.identifier, title: text(doc.title) || doc.identifier,
+    artist: [doc.creator].flat().filter(Boolean).join(', ') || 'Artista desconocido', year: text(doc.year), cover: thumbUrl(doc.identifier),
+  }));
+  // Primero lo que es de ese artista; después, donde solo se le menciona.
+  const words = wordsOf(plain(term)), byArtist = item => words.every(word => plain(item.artist).includes(word));
+  return { total: response.numFound, more: page * rows < response.numFound, items: [...items.filter(byArtist), ...items.filter(item => !byArtist(item))] };
 }

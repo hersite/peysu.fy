@@ -149,7 +149,7 @@ test('sin crossfade, o al pausar en plena mezcla, no se solapan', () => {
 });
 
 test('el género sale de la corrección, el artista o las etiquetas', () => {
-  assert.deepEqual(['Latin Pop, Reggaeton', 'Rap/Hip Hop', 'Alternative Rock', 'Music', undefined].map(classify), ['urbano', 'hiphop', 'rock', '', '']);
+  assert.deepEqual(['Urbano latino', 'Latin Pop, Reggaeton', 'Rap/Hip Hop', 'Alternative Rock', 'Music', undefined].map(classify), ['latino', 'urbano', 'hiphop', 'rock', '', '']);
   const song = { artist: 'Willie Colón, Eva', title: 'x', genre: 'pop' };
   assert.equal(genreOf(song), 'tropical');
   assert.equal(genreOf(song, { 'willie colon': 'jazz' }), 'jazz');

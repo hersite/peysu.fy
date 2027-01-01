@@ -1,7 +1,7 @@
 // Género de una canción, sin DOM ni red. Archive.org lo trae en unas; en otras se
 // deduce por las etiquetas o el artista. Siempre se puede corregir a mano.
 export const GENRES = {
-  urbano: 'Reggaetón y urbano', hiphop: 'Hip hop', pop: 'Pop', rock: 'Rock', cumbia: 'Cumbia', tropical: 'Salsa y merengue',
+  urbano: 'Reggaetón y urbano', latino: 'Urbano latino', hiphop: 'Hip hop', pop: 'Pop', rock: 'Rock', cumbia: 'Cumbia', tropical: 'Salsa y merengue',
   electronica: 'Electrónica', jazz: 'Jazz y blues', balada: 'Balada', clasica: 'Clásica', otro: 'Otro',
 };
 export const artistKey = name => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -12,7 +12,7 @@ export const splitArtists = value =>
 // De lo más concreto a lo más general: «Latin Pop, Reggaeton» es urbano.
 const RULES = [
   ['cumbia', /cumbia|chicha/], ['tropical', /salsa|merengue|bachata|timba|guaracha|\bson cubano|vallenato/],
-  ['urbano', /regg?a?eton|urban|dembow|perreo|latin trap|trap latino/], ['hiphop', /hip.?hop|\brap\b|\btrap\b|\bdrill\b/],
+  ['latino', /urbano latino|latin urban|urban latin/], ['urbano', /regg?a?eton|urban|dembow|perreo|latin trap|trap latino/], ['hiphop', /hip.?hop|\brap\b|\btrap\b|\bdrill\b/],
   ['electronica', /electro|techno|house|\bedm\b|trance|dubstep|drum.?(?:and|n|&).?bass|ambient|netlabel|synth/],
   ['jazz', /jazz|blues|\bsoul\b|bossa|swing/], ['clasica', /classical|clasica|orchestr|symphon|opera\b/],
   ['balada', /balad|bolero|romantic/], ['rock', /rock|punk|metal|grunge|\bindie\b|alternative/], ['pop', /\bpop\b/],
@@ -32,6 +32,7 @@ const BY_ARTIST = new Map(Object.entries(ARTISTS).flatMap(([genre, names]) => na
 
 export const mainArtist = track => splitArtists(track.artist ?? '')[0] ?? '';
 export function genreOf(track, manual = {}) {
+  if (Object.hasOwn(GENRES, track.pinned ?? '')) return track.pinned; // elegido para esta canción
   const key = artistKey(mainArtist(track));
   return (Object.hasOwn(manual, key) && Object.hasOwn(GENRES, manual[key]) && manual[key]) || BY_ARTIST.get(key) || track.genre || classify(track.title) || 'otro';
 }

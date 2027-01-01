@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { queryOf } from '../web/js/archive.js';
+import { genreOf } from '../web/js/genre.js';
 import { artistsOf, derive, EMPTY, ops } from '../web/js/library.js';
 
 const url = name => `https://archive.org/download/disco/${name}.mp3`;
@@ -65,4 +67,23 @@ test('el reparto inicial se aplica una sola vez', () => {
 test('agrupa por artista, con las colaboraciones en cada uno', () => {
   const list = artistsOf([{ artist: 'Beyoncé, Ana' }, { artist: 'beyonce' }, { artist: 'Tyler, The Creator' }]);
   assert.deepEqual(list.map(a => [a.name, a.tracks.length]), [['Ana', 1], ['Beyoncé', 2], ['Tyler, The Creator', 1]]);
+});
+
+test('editar una canción o un álbum cambia nombres, artista y género', () => {
+  let data = run(EMPTY, ops.saveAlbum({ ...album, tracks: [track('uno'), { ...track('dos'), artist: 'Ana, Luis' }] }));
+  data = run(data, ops.editTracks({ 'disco/uno.mp3': { title: 'Nuevo', ownGenre: 'rock' } }), ops.editAlbum('disco', { name: 'Otro', artist: 'Eva', year: '2010' }));
+  const [found] = derive(data).albums;
+  assert.deepEqual([found.title, found.artist, found.year], ['Otro', 'Eva', '2010']);
+  assert.deepEqual(found.tracks.map(t => [t.title, t.artist]), [['Nuevo', 'Eva'], ['dos', 'Ana, Luis']]);
+  assert.deepEqual(found.tracks.map(t => genreOf(t, { eva: 'pop', ana: 'jazz' })), ['rock', 'jazz']);
+  assert.equal(run(data, ops.saveAlbum(album)).tracks.length, 2);
+  const [all] = derive(run(data, ops.editAlbum('disco', { artist: 'Feid', all: true }))).albums;
+  assert.deepEqual([all.title, all.artist, ...all.tracks.map(t => t.artist)], ['Otro', 'Feid', 'Feid', 'Feid']);
+  assert.deepEqual(run(data, ops.setArtistCover('eva', 'x'), ops.setArtistCover('ana', 'y'), ops.setArtistCover('eva', '')).artistCovers, { ana: 'y' });
+});
+
+test('la búsqueda exige cada palabra en el título o en el artista', () => {
+  assert.equal(queryOf('Angel & Khriz'), 'mediatype:audio AND (title:"Angel" OR creator:"Angel") AND (title:"Khriz" OR creator:"Khriz")');
+  assert.equal(queryOf('bossa nova', true), 'mediatype:audio AND "bossa nova"');
+  assert.equal(queryOf('"(-)'), '');
 });

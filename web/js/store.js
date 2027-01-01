@@ -1,5 +1,5 @@
 import { identifierOf, loadItem } from './archive.js';
-import { genreOf } from './genre.js';
+import { artistKey, genreOf } from './genre.js';
 import { derive, EMPTY, ops } from './library.js';
 
 const PREFS = 'peysufy-preferencias', PROFILE_KEY = 'peysufy-perfil', DURATIONS = 'peysufy-duraciones', GENRES = 'peysufy-generos';
@@ -136,10 +136,24 @@ export class Store extends EventTarget {
 
   genreOf(track) { return genreOf(this.known(track.id) ?? track, this.data.genres); }
   setGenre(artist, genre) { this.apply(ops.setGenre(artist, genre)); }
+  artistCover(name) { const key = artistKey(name), covers = this.data.artistCovers ?? {}; return Object.hasOwn(covers, key) ? covers[key] : ''; }
+  setArtistCover(name, url) { this.apply(ops.setArtistCover(artistKey(name), url)); }
   settingsOf(profile = this.profile) { return { ...SETTINGS, mascot: MASCOT_OF[profile] ?? 'pinguino', ...this.data.settings?.[profile] }; }
   setSetting(key, value) { if (this.profile) this.apply(ops.setSetting(this.profile, key, value), false); }
 
   /* ---------- Cambios en la biblioteca ---------- */
+  // Editar devuelve cómo deshacerlo.
+  editTrack(id, change) {
+    const { title, artist, ownGenre = '' } = this.data.tracks.find(t => t.id === id);
+    this.apply(ops.editTracks({ [id]: change }));
+    return () => this.apply(ops.editTracks({ [id]: { title, artist, ownGenre } }));
+  }
+  editAlbum(id, change) {
+    const { title: name, artist, year } = this.album(id);
+    const before = Object.fromEntries(this.data.tracks.filter(t => t.albumId === id).map(t => [t.id, { artist: t.artist }]));
+    this.apply(ops.editAlbum(id, change));
+    return () => this.apply(data => ops.editTracks(before)(ops.editAlbum(id, { name, artist, year })(data)));
+  }
   setCover(id, url) { this.apply(ops.setCover(id, url)); }
   saveAlbum(album, owner) { this.apply(ops.saveAlbum(album, this.who(owner))); }
   // owner: '' para los dos, o el perfil que la verá.

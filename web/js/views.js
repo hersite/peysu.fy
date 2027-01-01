@@ -25,18 +25,36 @@ const skeleton = n => el('div', { class: 'grid', 'aria-hidden': 'true' }, Array.
 export function createViews({ store, player, live, chooseProfile, applySettings, refresh }) {
   const play = (tracks, start, context) => { player.play(tracks, start); store.remember(context); };
 
-  function nameDialog(title, value, action) {
+  // fields: [nombre, etiqueta, valor, atributos u opciones del selector]
+  function formDialog(title, fields, action, note) {
     openDialog(title, close => el('form', {
       onsubmit: event => {
         event.preventDefault();
-        const name = new FormData(event.target).get('name').trim();
-        if (name) { close(); action(name); }
+        const values = Object.fromEntries([...new FormData(event.target)].map(([key, value]) => [key, value.trim()]));
+        const blank = [...event.target.elements].find(input => input.required && !input.value.trim());
+        if (blank) { blank.value = ''; blank.reportValidity(); return; }
+        close();
+        action(values);
       },
     },
-    el('label', { for: 'name' }, 'Nombre'),
-    el('input', { id: 'name', name: 'name', value, maxlength: 80, required: true, autocomplete: 'off', autofocus: true }),
+    fields.map(([name, label, value, extra = {}], i) => el('div', { class: 'field' }, el('label', { for: `field-${name}` }, label),
+      Array.isArray(extra) ? el('select', { id: `field-${name}`, name }, extra.map(([key, text]) => el('option', { value: key, selected: key === value }, text)))
+        : el('input', { id: `field-${name}`, name, value, maxlength: 200, required: true, autocomplete: 'off', autofocus: i === 0, ...extra, options: null, list: extra.options && `list-${name}` }),
+      extra.options && el('datalist', { id: `list-${name}` }, extra.options.map(option => el('option', { value: option }))))),
+    note && el('p', { class: 'hint' }, note),
     el('footer', {}, button('Cancelar', close), el('button', { class: 'btn primary' }, 'Guardar'))));
   }
+  const nameDialog = (title, value, action) => formDialog(title, [['name', 'Nombre', value, { maxlength: 80 }]], ({ name }) => action(name));
+
+  function editTrackDialog(track) {
+    const auto = GENRES[store.genreOf({ ...track, id: '', pinned: '' })];
+    formDialog('Editar canción', [['title', 'Nombre', track.title], ['artist', 'Artista', track.artist],
+      ['ownGenre', 'Género', track.pinned, [['', `Automático (${auto})`], ...Object.entries(GENRES)]]],
+    change => toast('Canción actualizada', store.editTrack(track.id, change)), 'Si son varios artistas, sepáralos con comas. El cambio se ve en los dos perfiles.');
+  }
+  const editAlbumDialog = ({ id, title, artist, year }) => formDialog('Editar álbum',
+    [['name', 'Nombre', title], ['artist', 'Artista', artist], ['year', 'Año (opcional)', year, { required: false, maxlength: 4, inputmode: 'numeric', pattern: '[0-9]{4}', title: 'Cuatro números, por ejemplo 2004' }]],
+    change => toast('Álbum actualizado', store.editAlbum(id, change)), 'Las canciones que tenían el mismo artista que el álbum también cambian. Se ve en los dos perfiles.');
 
   const ownerLabel = owner => (!owner ? 'Para los dos' : owner === store.profile ? `Solo para mí (${PROFILES[owner]})` : `Solo para ${PROFILES[owner]}`);
   const scope = owner => (owner ? `solo para ${PROFILES[owner]}` : 'para los dos');
@@ -97,12 +115,23 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
     el('footer', {}, button('Cancelar', close), el('button', { class: 'btn primary' }, 'Enviar'))));
   }
 
+  // Asignar artista a un álbum: uno de la biblioteca o uno nuevo.
+  function albumArtistDialog({ id, artist, tracks }) {
+    const same = tracks.filter(t => t.artist === artist).length;
+    formDialog('Artista del álbum', [['artist', 'Artista', /^artista desconocido$/i.test(artist) ? '' : artist, { options: artistsOf(store.tracks).map(a => a.name), placeholder: 'Elige uno o escribe otro' }],
+      ['scope', 'Cambiar también en', same ? 'same' : 'all', [['same', `Las canciones de ${artist || 'ese artista'} (${same})`], ['all', `Todas las canciones del álbum (${tracks.length})`]]]],
+    change => toast(`Álbum asignado a ${change.artist}`, store.editAlbum(id, { artist: change.artist, all: change.scope === 'all' })),
+    'Si son varios artistas, sepáralos con comas. Se ve en los dos perfiles.');
+  }
+
   // Portada personalizada: solo un enlace https a una imagen que cargue.
-  function coverDialog(id, title) {
+  const coverDialog = (id, title) => imageDialog(title, store.customCover(id), url => store.setCover(id, url));
+  const artistCoverDialog = name => imageDialog(name, store.artistCover(name), url => store.setArtistCover(name, url));
+  function imageDialog(title, current, save) {
     openDialog('Cambiar portada', close => {
       const message = el('p', { class: 'error', role: 'alert' });
       const preview = el('div', { class: 'cover-preview' });
-      const input = el('input', { id: 'cover-url', type: 'url', value: store.customCover(id), maxlength: 2048, placeholder: 'https://…/portada.jpg', autocomplete: 'off', autofocus: true });
+      const input = el('input', { id: 'cover-url', type: 'url', value: current, maxlength: 2048, placeholder: 'https://…/portada.jpg', autocomplete: 'off', autofocus: true });
       const submit = el('button', { class: 'btn primary', disabled: true }, 'Guardar');
       let turn = 0;
       const test = () => {
@@ -119,9 +148,9 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
       };
       input.addEventListener('input', test);
       test();
-      return el('form', { onsubmit: event => { event.preventDefault(); if (submit.disabled) return; store.setCover(id, input.value.trim()); close(); toast('Portada cambiada'); } },
+      return el('form', { onsubmit: event => { event.preventDefault(); if (submit.disabled) return; save(input.value.trim()); close(); toast('Portada cambiada'); } },
         el('label', { for: 'cover-url' }, `Enlace de la imagen para «${title}»`), input, message, preview,
-        el('footer', {}, store.customCover(id) && button('Usar la original', () => { store.setCover(id, ''); close(); toast('Portada original restaurada'); }),
+        el('footer', {}, current && button('Usar la original', () => { save(''); close(); toast('Portada original restaurada'); }),
           button('Cancelar', close), submit));
     });
   }
@@ -140,7 +169,8 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
     store.album(track.albumId) && ['Ir al álbum', () => { location.hash = link('album', track.albumId); }],
     ...extra,
     !store.isSaved(track) && ['Guardar canción…', () => chooseOwner([track], owner => { store.saveTracks([track], owner); toast(`Guardada ${scope(owner)}`); })],
-    ['Género…', () => genreDialog(track)],
+    store.track(track.id) && ['Editar canción…', () => editTrackDialog(store.track(track.id))],
+    ['Género del artista…', () => genreDialog(track)],
     store.track(track.id) && ['Quién la tiene…', () => changeOwner([store.track(track.id)], track.title)],
     store.track(track.id) && [track.loose ? 'Pasar a un álbum…' : 'Cambiar de álbum…', () => assignDialog(store.track(track.id))],
     store.track(track.id) && ['Quitar de la biblioteca', () => toast(`«${track.title}» quitada`, store.removeTrack(track.id)), 'danger'],
@@ -151,7 +181,7 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
     const artist = mainArtist(track), current = store.genreOf(track);
     openDialog(`Género de ${artist || 'esta canción'}`, close => [el('p', { class: 'lead' }, 'Cambia el baile de los muñequitos en todas las canciones de este artista.'),
       el('div', { class: 'choices' }, Object.entries(GENRES).map(([key, name]) => el('button', {
-        type: 'button', 'aria-pressed': String(key === current), onclick: () => { close(); store.setGenre(artistKey(artist), key); toast(`${artist}: ${name}`); },
+        type: 'button', 'aria-pressed': String(key === current), onclick: () => { close(); if (store.track(track.id)?.pinned) store.editTrack(track.id, { ownGenre: '' }); store.setGenre(artistKey(artist), key); toast(`${artist}: ${name}`); },
       }, el('span', {}, el('strong', {}, name)))))]);
   }
 
@@ -298,8 +328,8 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
         [['recientes', 'Recientes'], ['titulo', 'Título'], ['artista', 'Artista']].map(([value, label]) => el('option', { value, selected: value === sort }, label))),
     };
   }
-  const artistArt = ({ tracks }, url = false) => {
-    const src = [...tracks].sort((a, b) => a.loose - b.loose).map(t => store.coverOf(t)).find(Boolean) ?? '';
+  const artistArt = ({ name, tracks }, url = false) => {
+    const src = store.artistCover(name) || ([...tracks].sort((a, b) => a.loose - b.loose).map(t => store.coverOf(t)).find(Boolean) ?? '');
     return url ? src : cover(src, 'round-cover');
   };
 
@@ -391,9 +421,12 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
       const artist = artistsOf(store.tracks).find(a => a.key === artistKey(id));
       const explore = el('a', { class: 'btn', href: `#/explorar?q=${encodeURIComponent(id)}` }, icon('search'), 'Buscar más');
       if (!artist) return [heading('Artista no encontrado'), explore];
-      const { name, tracks } = artist, inside = new Set(tracks.map(t => t.albumId)), albums = store.albums.filter(a => inside.has(a.id));
-      const genre = GENRES[store.genreOf({ ...tracks[0], artist: name })];
-      return [hero({ kind: 'Artista', title: name, meta: [genre, albums.length && count(albums.length, 'álbum', 'álbumes'), summary(tracks)].filter(Boolean).join(' · '), art: artistArt(artist), tint: artistArt(artist, true), tracks, actions: [explore] }),
+      const { name, tracks } = artist, inside = new Set(tracks.map(t => t.albumId)), albums = store.albums.filter(a => inside.has(a.id) || splitArtists(a.artist ?? '').some(x => artistKey(x) === artist.key));
+      const about = { artist: name, genre: tracks[0].genre }, genre = GENRES[store.genreOf(about)];
+      return [hero({ kind: 'Artista', title: name, meta: [genre, albums.length && count(albums.length, 'álbum', 'álbumes'), summary(tracks)].filter(Boolean).join(' · '), art: artistArt(artist), tint: artistArt(artist, true), tracks, actions: [explore, iconButton('more', 'Más opciones del artista', event => openMenu(event.currentTarget, [
+        ['Cambiar portada…', () => artistCoverDialog(name)],
+        ['Cambiar género…', () => genreDialog(about)],
+      ]))] }),
         albums.length > 0 && section('Álbumes', null, grid(albums.map(albumCard))),
         section('Canciones', null, trackList(tracks, { showCover: true }))];
     },
@@ -433,10 +466,11 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
       const term = params.get('q')?.trim() ?? '';
       if (!term) {
         return [heading('Explorar'), el('p', { class: 'lead' }, 'Busca un artista, un disco o un concierto en Archive.org, o pega su enlace en el buscador.'),
-          el('div', { class: 'chips' }, ['Jazz', 'Netlabel', 'Bossa nova', 'Ambient', 'Blues', 'Música clásica'].map(name => el('a', { href: `#/explorar?q=${encodeURIComponent(name)}` }, name)))];
+          el('div', { class: 'chips' }, ['Jazz', 'Netlabel', 'Bossa nova', 'Ambient', 'Blues', 'Música clásica'].map(name => el('a', { href: `#/explorar?q=${encodeURIComponent(name)}&en=todo` }, name)))];
       }
-      const needle = plain(term);
-      const has = item => plain(`${item.title} ${item.artist}`).includes(needle);
+      const wide = params.get('en') === 'todo', here = `#/explorar?q=${encodeURIComponent(term)}`;
+      const words = plain(term).split(/\s+/);
+      const has = item => words.every(word => plain(`${item.title} ${item.artist}`).includes(word));
       const albums = store.albums.filter(has).slice(0, 6);
       const songs = store.tracks.filter(has).slice(0, 5);
       const results = el('div', { 'aria-live': 'polite' }, skeleton(6));
@@ -446,11 +480,11 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
       async function fetchPage() {
         more.disabled = true;
         try {
-          const found = await search(term, page + 1, signal);
+          const found = await search(term, { page: page + 1, wide, signal });
           page++;
           items.append(...found.items.map(item => card({ href: link('archivo', item.id), art: cover(item.cover), title: item.title, subtitle: [item.artist, item.year].filter(Boolean).join(' · ') })));
-          if (page === 1) results.replaceChildren(...(found.items.length ? [items, more] : [empty('Sin resultados en Archive.org', 'Prueba con otro nombre o con menos palabras.')]));
-          more.hidden = page * 24 >= found.total;
+          if (page === 1) results.replaceChildren(...(found.items.length ? [items, more] : [empty('Sin resultados en Archive.org', wide ? 'Prueba con otro nombre o con menos palabras.' : 'Ningún título o artista coincide. Prueba con menos palabras o busca en «Todo Archive.org».')]));
+          more.hidden = !found.more;
         } catch (error) {
           if (signal.aborted) return;
           if (page) toast('No se pudieron cargar más resultados. Inténtalo de nuevo.');
@@ -461,7 +495,9 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
       void fetchPage();
       return [heading(`Resultados de «${term}»`),
         (albums.length > 0 || songs.length > 0) && section('En tu música', null, el('div', {}, songs.length > 0 && trackList(songs, { showCover: true }), albums.length > 0 && grid(albums.map(albumCard)))),
-        section('En Archive.org', null, results)];
+        section('En Archive.org', null, el('div', {}, el('nav', { class: 'tabs', 'aria-label': 'Dónde buscar' },
+          el('a', { href: here, 'aria-current': wide ? null : 'page' }, 'Título o artista'),
+          el('a', { href: `${here}&en=todo`, 'aria-current': wide ? 'page' : null }, 'Todo Archive.org')), results))];
     },
 
     // Publicación de Archive.org aún sin guardar: se puede escuchar antes.
@@ -503,6 +539,8 @@ export function createViews({ store, player, live, chooseProfile, applySettings,
         iconButton('more', 'Más opciones del álbum', event => openMenu(event.currentTarget, [
           tracks.length && ['Añadir a la cola', () => { player.enqueue(tracks); toast('Álbum añadido a la cola'); }],
           tracks.length && ['Añadir a playlist…', () => addDialog(tracks)],
+          saved && ['Cambiar artista…', () => albumArtistDialog(album)],
+          saved && ['Editar álbum…', () => editAlbumDialog(album)],
           saved && ['Cambiar portada…', () => coverDialog(id, title)],
           saved && tracks.length && ['Quién lo tiene…', () => changeOwner(tracks, title)],
           ['Ver en Archive.org', () => window.open(`https://archive.org/details/${encodeURIComponent(identifierOf(tracks[0]?.url) || id)}`, '_blank', 'noopener')],

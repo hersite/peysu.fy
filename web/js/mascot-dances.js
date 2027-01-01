@@ -170,6 +170,7 @@ function channel(keys, beats, name, t, ease, convert) {
 // Duración de su tiempo en segundos, bailes y conjuntos posibles.
 export const GENRE_STYLE = {
   urbano: { beat: .62, moves: ['perreo', 'dembow', 'gasolina', 'boss', 'sidestep', 'sing', 'crowd', 'dj'], wear: ['shades chain cap', 'shades chain', 'hoodie shades', 'cap chain'] },
+  latino: { beat: .6, moves: ['perreo', 'sidestep', 'rap', 'sing', 'moonwalk', 'routine', 'gasolina', 'salsaturn', 'crowd'], wear: ['tropical shades', 'tropical chain cap', 'hoodie chain', 'shades chain'] },
   hiphop: { beat: .62, moves: ['runningman', 'moonwalk', 'robot', 'headspin', 'toprock', 'rap', 'boombox', 'boss'], wear: ['hoodie cap', 'cap chain', 'hoodie shades', 'chain beanie'] },
   pop: { beat: .5, moves: ['routine', 'clapjump', 'disco', 'idol', 'jumpingjack', 'sing', 'crowd', 'spinjump', 'macarena'], wear: ['sequins', 'sequins shades', 'headband', 'sequins headband'] },
   rock: { beat: .46, moves: ['guitar', 'solo', 'windmill', 'headbang', 'drums', 'micstand', 'bignote', 'jumpingjack'], wear: ['jacket', 'jacket shades', 'jacket bandana'] },

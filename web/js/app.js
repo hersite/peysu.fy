@@ -193,7 +193,14 @@ store.addEventListener('change', event => {
   applySettings();
   renderPeople();
   if (event.detail.structural || route().name === 'favoritas') void render();
-  if (event.detail.structural) renderPlayer();
+  if (event.detail.structural) {
+    // Lo que ya está en la cola toma los nombres editados.
+    for (const { track } of player.queue.items) {
+      const saved = store.track(track.id);
+      if (saved) Object.assign(track, { title: saved.title, artist: saved.artist, pinned: saved.pinned });
+    }
+    renderPlayer();
+  }
   for (const node of document.querySelectorAll('[data-fav]')) {
     const on = store.isFavorite(node.dataset.fav);
     node.setAttribute('aria-pressed', String(on));
@@ -242,7 +249,7 @@ function renderPlayer() {
   const track = player.current;
   document.body.classList.toggle('has-player', Boolean(track));
   if (!track) return;
-  const art = coverOf(track), key = JSON.stringify([track.id, art, store.profile, Boolean(store.album(track.albumId)), store.genreOf(track)]);
+  const art = coverOf(track), key = JSON.stringify([track.id, art, store.profile, Boolean(store.album(track.albumId)), store.genreOf(track), track.title, track.artist]);
   if (shownTrack !== key) {
     shownTrack = key;
     $('deck-open').replaceChildren(turntable(art));

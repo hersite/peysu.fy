@@ -21,7 +21,7 @@ export function derive(data, durations = {}, profile = null, genres = {}) {
     const album = albums.get(t.albumId), item = identifierOf(t.url);
     const track = {
       id: t.id, albumId: album?.id ?? item, owner: t.owner ?? '', loose: !album, title: t.title, artist: t.artist, url: t.url,
-      duration: t.duration || durations[t.url] || 0, genre: t.genre || genres[t.url] || '', cover: album?.cover || t.cover || (item && thumbUrl(item)),
+      duration: t.duration || durations[t.url] || 0, genre: t.genre || genres[t.url] || '', pinned: t.ownGenre ?? '', cover: album?.cover || t.cover || (item && thumbUrl(item)),
     };
     if (visible(t, profile)) album?.tracks.push(track);
     else if (album) album.hidden++;
@@ -70,6 +70,22 @@ export const ops = {
   // Ajustes de cada perfil y géneros corregidos: viajan con la biblioteca.
   setSetting: (profile, key, value) => data => ({ ...data, settings: { ...data.settings, [profile]: { ...data.settings?.[profile], [key]: value } } }),
   setGenre: (artist, genre) => data => ({ ...data, genres: { ...data.genres, [artist]: genre } }),
+
+  setArtistCover: (artist, url) => data => {
+    const { [artist]: _, ...rest } = data.artistCovers ?? {};
+    return { ...data, artistCovers: url ? { ...rest, [artist]: url } : rest };
+  },
+
+  // changes: { [id de la canción]: { title, artist, ownGenre } }
+  editTracks: changes => data => ({ ...data, tracks: data.tracks.map(t => (Object.hasOwn(changes, t.id) ? { ...t, ...changes[t.id] } : t)) }),
+  // Las canciones que llevaban el artista del álbum cambian con él; con «all», todas.
+  editAlbum: (id, { all = false, ...change }) => data => {
+    const album = albumsOf(data).find(a => a.id === id);
+    if (!album) return data;
+    const { artist = album.artist } = change;
+    return withAlbums({ ...data, tracks: data.tracks.map(t => (t.albumId === id && (all || t.artist === album.artist) ? { ...t, artist } : t)) },
+      albumsOf(data).map(a => (a === album ? { ...a, ...change } : a)));
+  },
 
   ensure: (tracks, who) => data => addMissing(data, tracks, who),
   setOwner: (ids, owner) => data => {
